@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Replace YOUR-DOMAIN with your real website address before submitting to Google Search Console -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<url><loc>https://YOUR-DOMAIN/</loc></url><url><loc>https://YOUR-DOMAIN/about.html</loc></url><url><loc>https://YOUR-DOMAIN/privacy.html</loc></url>
+<url><loc>https://YOUR-DOMAIN/terms.html</loc></url><url><loc>https://YOUR-DOMAIN/guidelines.html</loc></url>
+</urlset>

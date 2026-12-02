@@ -30,11 +30,11 @@
       const isVideo = mode === 'video'; let partner = null, peer = null, media = null, tick = null, active = true;
       v.innerHTML = `<div class="row"><button class="btn sm sec fit" id="back">← Back</button><b class="grow">${isVideo ? '🎥 Random Video' : '💬 Random Chat'}</b><span class="pill fit" id="fl"></span></div>
         <div class="mt" id="stage"></div>`;
-      const stage = $('#stage'), fl = $('#fl'); const paint = () => { fl.textContent = '🎁 ' + S.user.freeLeft + ' · 💎 ' + S.user.diamonds; }; paint();
+      const stage = $('#stage'), fl = $('#fl'); const paint = () => { fl.textContent = '🎁 Free · 💎 ' + S.user.diamonds; }; paint();
       const idle = (note) => {
         clearInterval(tick); partner = null;
         stage.innerHTML = `<div class="card center">${note ? `<p>${esc(note)}</p>` : ''}<p class="muted">${isVideo ? 'You will be connected to a random person on video.' : 'You will be connected to a random person.'}<br>
-          <span class="small">${S.user.freeLeft > 0 ? `${S.user.freeLeft} free connection(s) left.` : `Cost: ${isVideo ? S.cfg.videoCost : S.cfg.textCost} 💎 per connection.`}${isVideo ? ` Free calls last ${S.cfg.freeVideoSeconds / 60} min.` : ''}</span></p>
+          <span class="small">Free connection — no Diamonds needed.${isVideo ? ` Free calls last ${S.cfg.freeVideoSeconds / 60} min.` : ''}</span></p>
           <button class="btn block" id="go">Start</button><p class="small muted mt">Be respectful. People can Report and Block you.</p></div>`;
         $('#go').onclick = (e) => busy(e.target, search);
       };

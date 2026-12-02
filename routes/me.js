@@ -3,8 +3,16 @@ const bcrypt = require('bcryptjs');
 const rateLimit = require('express-rate-limit');
 const db = require('../db');
 const { auth } = require('../middleware');
-const { httpErr, clean, istDate, getUser, publicUser, selfUser, addWallet, addPoints, getSettings, fileReport, level } = require('../lib');
+const { httpErr, clean, istDate, getUser, publicUser, selfUser, addWallet, addPoints, getSettings, fileReport, level, isBlockedEitherWay } = require('../lib');
 const { profileFields } = require('./auth');
+
+// people online right now (for the Discover screen)
+router.get('/discover', auth, (req, res) => {
+  const rt = req.app.get('rt'), me = req.user.id;
+  const users = rt.onlineIds().filter((id) => id !== me && !isBlockedEitherWay(me, id))
+    .map(getUser).filter((u) => u && !u.banned).slice(0, 30).map(publicUser);
+  res.json({ users, online: rt.onlineCount() });
+});
 
 // public info (no login needed)
 router.get('/config', (req, res) => {

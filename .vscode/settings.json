@@ -1,0 +1,5 @@
+{
+  "liveServer.settings.port": 5500,
+  "liveServer.settings.root": "/public",
+  "files.exclude": { "node_modules": true, "**/*.db*": true }
+}

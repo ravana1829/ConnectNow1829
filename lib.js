@@ -2,10 +2,10 @@ const crypto = require('crypto');
 const db = require('./db');
 
 const DEFAULTS = {
-  free_connections: 10,       // first N connections (text or video) are free
-  text_cost: 5,               // diamonds per text connection after the free ones
-  video_cost: 20,             // diamonds per video call after the free ones
-  free_video_seconds: 120,    // a FREE video call lasts at most 2 minutes
+  free_connections: 1000,     // FREE model: connections are free (counter is only a safety buffer)
+  text_cost: 0,               // FREE model: no Diamonds needed for chats
+  video_cost: 0,              // FREE model: no Diamonds needed for video calls
+  free_video_seconds: 3600,   // FREE model: video calls up to 1 hour
   group_max: 50, live_max_viewers: 8,
   packs: [{ id: 'p30', name: 'Starter', price: 30, diamonds: 100 }, { id: 'p100', name: 'Silver', price: 100, diamonds: 1000 },
     { id: 'p200', name: 'Gold', price: 200, diamonds: 2500 }, { id: 'p500', name: 'Platinum', price: 500, diamonds: 5000 }],

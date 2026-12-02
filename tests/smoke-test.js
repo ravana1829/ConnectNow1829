@@ -1,3 +1,4 @@
+require('dotenv').config();
 // Start the server first (npm start), then in another terminal:  npm test
 const { io } = require('socket.io-client');
 const BASE = process.env.BASE || 'http://localhost:5000';
@@ -19,7 +20,7 @@ const guest = async (name) => (await api('/auth/guest', { method: 'POST', body: 
   ok('No 18+ confirmation rejected', (await api('/auth/guest', { method: 'POST', body: { displayName: 'Nope Nope', age: 30 } })).status === 400);
   ok('Email-like display name rejected', (await api('/auth/guest', { method: 'POST', body: { displayName: 'a@b.com', age: 30, adult: true } })).status === 400);
   const A = await guest('Anbu' + rnd().slice(0, 3)), B = await guest('Bala' + rnd().slice(0, 3));
-  ok('Guest login gives token, UID, tag, 10 free', A.token && A.user.uid && /^\d{4}$/.test(A.user.tag) && A.user.freeLeft === 10 && A.user.email === null);
+  ok('Guest login gives token, UID, tag, free access', A.token && A.user.uid && /^\d{4}$/.test(A.user.tag) && A.user.freeLeft === 1000 && A.user.email === null);
   const email = `u${rnd()}@example.com`;
   const reg = await api('/auth/register', { method: 'POST', body: { displayName: 'Chitra ' + rnd().slice(0, 2), age: 22, adult: true, email, password: 'Pass1234', ref: A.user.refCode } });
   ok('Register works', reg.status === 201 && reg.data.user.email === email);
@@ -48,11 +49,11 @@ const guest = async (name) => (await api('/auth/guest', { method: 'POST', body: 
   const [ma, mb] = await Promise.all([mA, mB]);
   ok('Two users matched 1-to-1', ma.partner.id === B.user.id && mb.partner.id === A.user.id && ma.initiator !== mb.initiator);
   ok('Partner info hides email/uid', !('email' in ma.partner) && !('uid' in ma.partner));
-  ok('Free counter dropped 10 → 9', (await api('/me', { token: A.token })).data.user.freeLeft === 9);
+  ok('Free counter dropped 1000 → 999', (await api('/me', { token: A.token })).data.user.freeLeft === 999);
   const got = wait(sB, 'chat:msg'); await emit(sA, 'chat:msg', { text: 'வணக்கம் hello' });
   ok('Message delivered', (await got).text === 'வணக்கம் hello');
   const rep = await emit(sA, 'chat:report', { reason: 'rude' }); ok('Report filed with chat evidence', rep.ok);
-  const rl = (await api('/admin/reports', { token: (await api('/auth/login', { method: 'POST', body: { email: 'admin@connectnow.test', password: 'Admin@12345' } })).data.token })).data;
+  const rl = (await api('/admin/reports', { token: (await api('/auth/login', { method: 'POST', body: { email: 'admin@connectnow.test', password: (process.env.ADMIN_PASSWORD || 'Admin@12345') } })).data.token })).data;
   ok('Admin sees report + evidence', rl.length && /வணக்கம்/.test(rl[0].evidence || ''));
   const endB = wait(sB, 'chat:ended'); await emit(sA, 'chat:block', {});
   ok('Block ends the chat', (await endB).reason === 'blocked');
@@ -72,17 +73,17 @@ const guest = async (name) => (await api('/auth/guest', { method: 'POST', body: 
     await emit(sC, 'queue:join', { mode: 'text' }); await emit(sD, 'queue:join', { mode: 'text' }); await p;
     const e = wait(sD, 'chat:ended'); await emit(sC, 'chat:leave', {}); await e;
   }
-  ok('10 free connections used up', (await api('/me', { token: C.token })).data.user.freeLeft === 0);
+  ok('10 connections used, still free', (await api('/me', { token: C.token })).data.user.freeLeft === 990);
   const noCoin = await emit(sC, 'queue:join', { mode: 'text' });
-  ok('11th connection needs Diamonds', /Diamonds/.test(noCoin.error || ''), JSON.stringify(noCoin));
-  const adminTok = (await api('/auth/login', { method: 'POST', body: { email: 'admin@connectnow.test', password: 'Admin@12345' } })).data.token;
+  ok('Next connection is free (no Diamonds needed)', !noCoin.error, JSON.stringify(noCoin));
+  const adminTok = (await api('/auth/login', { method: 'POST', body: { email: 'admin@connectnow.test', password: (process.env.ADMIN_PASSWORD || 'Admin@12345') } })).data.token;
   ok('Admin wallet change needs a reason', (await api(`/admin/users/${C.user.id}/wallet`, { method: 'POST', token: adminTok, body: { bonus: 100 } })).status === 400);
   ok('Admin adds diamonds with reason', (await api(`/admin/users/${C.user.id}/wallet`, { method: 'POST', token: adminTok, body: { bonus: 100, reason: 'Testing top-up' } })).status === 200);
   await api(`/admin/users/${D.user.id}/wallet`, { method: 'POST', token: adminTok, body: { bonus: 100, reason: 'Testing top-up' } });
   { const p = Promise.all([wait(sC, 'chat:matched'), wait(sD, 'chat:matched')]);
     await emit(sC, 'queue:join', { mode: 'text' }); await emit(sD, 'queue:join', { mode: 'text' }); await p; }
   const wc = (await api('/wallet', { token: C.token })).data;
-  ok('Paid connection charged 5 Diamonds after free ones', wc.total === 95 && wc.tx[0].kind === 'textchat', JSON.stringify(wc.total));
+  ok('Free model: chats cost 0 Diamonds', wc.total === 100 && !wc.tx.some((t) => t.kind === 'textchat'), JSON.stringify(wc.total));
   await emit(sC, 'chat:leave', {});
 
   // ---- video signaling + free limit ----
@@ -90,7 +91,7 @@ const guest = async (name) => (await api('/auth/guest', { method: 'POST', body: 
   const sE = await sock(E.token), sF = await sock(F.token);
   { const p = Promise.all([wait(sE, 'chat:matched'), wait(sF, 'chat:matched')]);
     await emit(sE, 'queue:join', { mode: 'video' }); await emit(sF, 'queue:join', { mode: 'video' }); const [m1] = await p;
-    ok('Free video call limited to 120 seconds', m1.limitSec === 120 && m1.mode === 'video');
+    ok('Free model: video call limit is 1 hour', m1.limitSec === 3600 && m1.mode === 'video');
     const sig = wait(sF, 'rtc:signal'); sE.emit('rtc:signal', { data: { type: 'offer', sdp: 'x' } });
     ok('WebRTC signal relayed to partner only', (await sig).data.type === 'offer'); await emit(sE, 'chat:leave', {}); }
 

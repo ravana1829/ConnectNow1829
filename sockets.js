@@ -207,7 +207,7 @@ module.exports = function attach(httpServer, corsCheck) {
   });
 
   return {
-    io, onlineCount: () => online.size, broadcast: (ev, d) => io.emit(ev, d),
+    io, onlineCount: () => online.size, onlineIds: () => [...online.keys()], broadcast: (ev, d) => io.emit(ev, d),
     listLives: (forUser) => [...lives.values()].filter((l) => !forUser || !isBlockedEitherWay(forUser, l.hostId)).map(liveInfo),
     stopLive: (lid, reason) => { stopLive(lid, reason); io.emit('live:list-changed', {}); },
     kick(userId, reason) { const s = S(userId); if (s) { s.socket.emit('kicked', { reason }); s.socket.disconnect(true); } },

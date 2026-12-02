@@ -37,7 +37,7 @@ const CN = (() => {
   }
   function paintTop() {
     const u = S.user; if (!u) return;
-    $('#top-coins').textContent = '💎 ' + u.diamonds; $('#top-free').textContent = '🎁 ' + u.freeLeft + ' free';
+    $('#top-coins').textContent = '💎 ' + u.diamonds; $('#top-free').textContent = '🎁 Free';
   }
 
   // ---------- socket ----------
@@ -53,6 +53,21 @@ const CN = (() => {
     return s;
   }
   const emit = (ev, data) => new Promise((resolve) => { const t = setTimeout(() => resolve({ error: 'No response from server' }), 8000); S.socket.emit(ev, data, (r) => { clearTimeout(t); resolve(r || {}); }); });
+
+  // ---------- language (English / Tamil) ----------
+  const LANG_KEY = 'cn_lang';
+  let LANG = localStorage.getItem(LANG_KEY) || 'en';
+  const T = {
+    en: { home: 'Home', community: 'Community', wallet: 'Wallet', me: 'Me', random_chat: 'Random Chat', random_video: 'Random Video', community_chat: 'Community Chat', public_live: 'Public Live', daily: 'Daily Rewards', ranking: 'Ranking', discover: 'Discover', settings: 'Settings', help: 'Help & Support', language: 'Language' },
+    ta: { home: 'முகப்பு', community: 'சமூகம்', wallet: 'வாலட்', me: 'நான்', random_chat: 'சீரற்ற அரட்டை', random_video: 'சீரற்ற வீடியோ', community_chat: 'சமூக அரட்டை', public_live: 'நேரலை', daily: 'தினசரி பரிசு', ranking: 'தரவரிசை', discover: 'கண்டறி', settings: 'அமைப்புகள்', help: 'உதவி & ஆதரவு', language: 'மொழி' },
+  };
+  const t = (k) => (T[LANG] && T[LANG][k]) || T.en[k] || k;
+  function applyLang() {
+    const keys = { home: 'home', posts: 'community', wallet: 'wallet', me: 'me' };
+    $$('#tabs button').forEach((b) => { const k = keys[b.dataset.go]; if (k) b.lastChild.textContent = t(k); });
+    document.documentElement.lang = LANG === 'ta' ? 'ta' : 'en';
+  }
+  function setLang(code) { LANG = code; localStorage.setItem(LANG_KEY, code); applyLang(); }
 
   // ---------- router ----------
   const screens = {};
@@ -109,13 +124,8 @@ const CN = (() => {
     const fresh = notes.find((n) => n.id > seen); if (fresh) localStorage.setItem('cn_seen', fresh.id);
     v.innerHTML = `${fresh ? `<div class="notice">📢 <b>${esc(fresh.title)}</b> — ${esc(fresh.body)}</div>` : ''}
       <div class="card"><div class="row"><span class="av fit">${esc(u.avatar)}</span><div><b>${esc(u.displayName)}</b> <span class="muted">#${esc(u.tag)}</span><br><span class="small muted">Level ${u.level} · ${u.points} points ${u.isGuest ? '· Guest' : ''}</span></div></div>
-      <p class="small muted" style="margin:10px 0 0">🎁 Free connections left: <b>${u.freeLeft}</b> (then ${c.textCost}💎 text / ${c.videoCost}💎 video). Free video calls last up to ${Math.round(c.freeVideoSeconds / 60)} min.</p></div>
-      <div class="tiles"><button class="tile" data-go="text"><span>💬</span><b>Random Chat</b><small>Text with a stranger</small></button>
-      <button class="tile" data-go="video"><span>🎥</span><b>Random Video</b><small>Face to face</small></button>
-      <button class="tile" data-go="group"><span>👥</span><b>Community Chat</b><small>Free · up to ${c.groupMax} people</small></button>
-      <button class="tile" data-go="lives"><span>🔴</span><b>Public Live</b><small>Watch or go live</small></button>
-      <button class="tile" data-go="wallet"><span>🎁</span><b>Daily Rewards</b><small>Claim free 💎</small></button>
-      <button class="tile" data-go="ranking"><span>🏆</span><b>Ranking</b><small>This month</small></button></div>
+      <p class="small muted" style="margin:10px 0 0">🎁 <b>100% free</b> — unlimited chats and video calls. No Diamonds, no payments.</p></div>
+      <div class="tiles"><button class="tile" data-go="text"><span>💬</span><b>${t('random_chat')}</b><small>Text with a stranger</small></button><button class="tile" data-go="video"><span>🎥</span><b>${t('random_video')}</b><small>Face to face</small></button><button class="tile" data-go="group"><span>👥</span><b>${t('community_chat')}</b><small>Free · up to ${c.groupMax} people</small></button><button class="tile" data-go="lives"><span>🔴</span><b>${t('public_live')}</b><small>Watch or go live</small></button><button class="tile" data-go="discover"><span>🧭</span><b>${t('discover')}</b><small>People online now</small></button><button class="tile" data-go="wallet"><span>🎁</span><b>${t('daily')}</b><small>Free daily bonus</small></button><button class="tile" data-go="ranking"><span>🏆</span><b>${t('ranking')}</b><small>This month</small></button></div>
       <p class="small muted center mt">Be kind. Never share personal details with strangers. You can <b>Report</b> or <b>Block</b> anyone.</p>`;
   };
 
@@ -154,8 +164,7 @@ const CN = (() => {
       <p class="small muted">Diamonds are virtual and have no cash value. Bonus diamonds are used first.</p></div>
       <div class="card"><h3>Daily Reward</h3><div class="rewards">${r.rewards.map((x, i) => `<div class="day ${i < doneN ? 'done' : ''} ${!r.claimedToday && i === doneN ? 'next' : ''}">Day ${i + 1}<br><b>+${x}</b></div>`).join('')}</div>
         <button class="btn block" id="claim" ${r.claimedToday ? 'disabled' : ''}>${r.claimedToday ? '✔ Claimed today — come back tomorrow' : 'Claim today\'s reward'}</button><p class="small muted">Streak: ${r.streak} day(s). Daily bonus limit: ${r.cap}💎.</p></div>
-      <div class="card"><h3>Recharge Diamonds</h3><div class="tiles">${c.packs.map((p) => `<button class="tile" data-pack="${esc(p.id)}"><b>${esc(p.name)}</b><br>${p.diamonds} 💎<br><small>₹${p.price}</small></button>`).join('')}</div>
-        ${c.paymentsEnabled ? '' : '<p class="small err">Online payment is not set up on this server yet.</p>'}</div>
+      <div class="card"><h3>100% free</h3><p class="small muted">ConnectNow has no payments and no recharge. Chats, video calls, community chat and live rooms are free for everyone.</p></div>
       <div class="card"><h3>Invite friends</h3><p class="small muted">Your code: <b>${esc(u.refCode)}</b> — you get ${50}💎 when a friend signs up with it and starts chatting.</p><button class="btn sec sm" id="cp">Copy invite link</button></div>
       <div class="card"><h3>History</h3>${w.tx.length ? `<div class="tw"><table>${w.tx.map((t) => `<tr><td>${esc(label[t.kind] || t.kind)}<br><span class="muted small">${fmt(t.created_at)}</span></td><td style="text-align:right;color:${t.paid_delta + t.bonus_delta >= 0 ? 'var(--ok)' : 'var(--bad)'}">${t.paid_delta + t.bonus_delta >= 0 ? '+' : ''}${t.paid_delta + t.bonus_delta}</td></tr>`).join('')}</table></div>` : '<p class="muted">No activity yet.</p>'}</div>`;
     $('#claim').onclick = (e) => busy(e.target, async () => { const x = await api('/rewards/claim', { method: 'POST' }); toast(x.amount ? `+${x.amount} 💎 added!` : 'Daily bonus limit reached', 'success'); go('wallet'); });
@@ -184,6 +193,7 @@ const CN = (() => {
       <p class="small muted">Your name is shown as <b>${esc(u.displayName)} #${esc(u.tag)}</b>. Your email is never shown to others.</p><button class="btn block">Save profile</button></form>
       ${u.isGuest ? `<form class="card" id="up" novalidate><h3>Save my account</h3><p class="small muted">Add an email + password to keep your account and be able to recharge.</p><label for="e2">Email</label><input id="e2" name="email" type="email"><label for="p2">Password</label><input id="p2" name="password" type="password"><button class="btn block mt">Save</button></form>` : `<div class="card small muted">Signed in as ${esc(u.email)}</div>`}
       <div class="card"><h3>Blocked people</h3>${blocks.length ? blocks.map((b) => `<div class="item row"><span class="av fit">${esc(b.avatar)}</span><span>${esc(b.displayName)} #${esc(b.tag)}</span><button class="btn sm sec fit" data-unb="${b.id}">Unblock</button></div>`).join('') : '<p class="muted small">You have not blocked anyone.</p>'}</div>
+      <div class="card"><h3>More</h3><div class="row"><button class="btn sec" data-go="settings">⚙️ ${t('settings')}</button><button class="btn sec" data-go="help">❓ ${t('help')}</button><button class="btn sec" data-go="discover">🧭 ${t('discover')}</button></div></div>
       <div class="card"><button class="btn sec block" id="inst">📲 Install app on this phone</button><p class="small muted" id="insthelp"></p>
       <p class="small"><a href="/guidelines.html" target="_blank">Community Guidelines</a> · <a href="/privacy.html" target="_blank">Privacy</a> · <a href="/terms.html" target="_blank">Terms</a> · <a href="/about.html" target="_blank">About / Contact</a></p>
       <button class="btn sec block" id="lo">Logout</button><button class="btn danger block mt" id="del">Delete my account</button></div>`;
@@ -202,6 +212,38 @@ const CN = (() => {
     };
   };
 
+  screens.settings = async (v) => {
+    const btn = (code, label) => `<button class="btn ${LANG === code ? '' : 'sec'}" data-lang="${code}" aria-pressed="${LANG === code}">${label}</button>`;
+    v.innerHTML = `<h2>${t('settings')}</h2>
+      <div class="card"><h3>${t('language')}</h3><p class="small muted">Choose your language · மொழியைத் தேர்ந்தெடுக்கவும்</p><div class="row">${btn('en', 'English')}${btn('ta', 'தமிழ்')}</div></div>
+      <div class="card"><h3>Account</h3><button class="btn sec block" data-go="me">Edit profile</button></div>
+      <div class="card"><h3>Privacy &amp; safety</h3><p class="small"><a href="/guidelines.html" target="_blank">Community Guidelines</a> · <a href="/privacy.html" target="_blank">Privacy</a> · <a href="/terms.html" target="_blank">Terms</a></p></div>`;
+    $$('[data-lang]', v).forEach((b) => b.onclick = () => { setLang(b.dataset.lang); go('settings'); });
+  };
+
+  screens.help = async (v) => {
+    const faq = [
+      ['Is ConnectNow really free?', 'Yes. Random chat, random video calls, community chat and live rooms are free. There are no payments.'],
+      ['How do I report someone?', 'During a chat or on a community post, tap Report and choose a reason. The team reviews every report.'],
+      ['How do I block someone?', 'During a chat or on a post, tap Block. Blocked people are never matched with you again. You can unblock them under Me → Blocked people.'],
+      ['My video call will not connect', 'Allow camera and microphone access in your browser. On a phone the site must be opened over HTTPS. Try another network if it still fails.'],
+      ['How do I delete my account?', 'Go to Me → Delete my account. This removes your profile and cannot be undone.'],
+      ['How do I contact the team?', 'Open About / Contact from the Me or Settings screen, or visit the About page of the website.'],
+    ];
+    v.innerHTML = `<h2>${t('help')}</h2>` + faq.map(([q, a]) => `<details class="faq card"><summary>${esc(q)}</summary><p class="small muted">${esc(a)}</p></details>`).join('') +
+      `<div class="card"><p class="small"><a href="/about.html" target="_blank">About / Contact</a> · <a href="/guidelines.html" target="_blank">Guidelines</a></p></div>`;
+  };
+
+  screens.discover = async (v) => {
+    const r = await api('/discover');
+    const list = r.users || [];
+    v.innerHTML = `<h2>${t('discover')}</h2><p class="small muted">${r.online || 0} online now. These people are here right now. Start a random chat to meet someone new.</p>` +
+      (list.length
+        ? `<div class="people">${list.map((u) => `<div class="card center"><div class="av">${esc(u.avatar)}</div><b>${esc(u.displayName)}</b><div class="small muted">#${esc(u.tag)}</div><span class="small ok">● Online</span></div>`).join('')}</div>`
+        : '<div class="card center"><p class="muted">Nobody else is online right now.</p></div>') +
+      `<div class="card center"><button class="btn block" data-go="text">Start Random Chat</button></div>`;
+  };
+
   // ---------- start ----------
   async function start() {
     $('#auth').hidden = true; $('#app-shell').hidden = false;
@@ -212,6 +254,7 @@ const CN = (() => {
   async function boot() {
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
     $('#tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b) go(b.dataset.go); });
+    applyLang();
     if (token()) { try { await refresh(); return start(); } catch { localStorage.removeItem('cn_token'); } }
     authScreen();
   }

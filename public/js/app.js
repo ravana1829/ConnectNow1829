@@ -4,7 +4,7 @@ const CN = (() => {
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const S = { user: null, cfg: null, socket: null, cleanup: null, screen: null };
+  const S = { user: null, cfg: null, socket: null, cleanup: null, screen: null, navigation: 0 };
   const token = () => localStorage.getItem('cn_token');
   const fmt = (s) => new Date(/^\d{4}-\d{2}-\d{2} \d/.test(s) ? s.replace(' ', 'T') + 'Z' : s).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -72,14 +72,32 @@ const CN = (() => {
   // ---------- router ----------
   const screens = {};
   async function go(name, params) {
-    if (S.cleanup) { try { await S.cleanup(); } catch { /* ignore */ } S.cleanup = null; }
+    const navigation = ++S.navigation;
+    const cleanup = S.cleanup;
+    S.cleanup = null;
+    if (cleanup) { try { await cleanup(); } catch { /* ignore */ } }
+    if (navigation !== S.navigation) return;
     S.screen = name; location.hash = '#/' + name;
     const fullscreen = ['text', 'video', 'group', 'live-host', 'live-watch'].includes(name);
     $('#tabs').hidden = fullscreen;
-    $$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.go === name));
-    const v = $('#view'); v.innerHTML = '<p class="muted center">Loading...</p>';
-    try { const c = await screens[name](v, params); if (typeof c === 'function') S.cleanup = c; window.scrollTo(0, 0); }
-    catch (e) { v.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p><button class="btn sec" data-go="home">Back home</button></div>`; }
+    $('#desktop-nav').hidden = fullscreen;
+    $('#app-shell').classList.toggle('immersive', fullscreen);
+    ['#tabs', '#desktop-nav'].forEach((nav) => $$(nav + ' [data-go]').forEach((b) => {
+      const active = b.dataset.go === name || (name === 'live-host' || name === 'live-watch') && b.dataset.go === 'lives';
+      b.classList.toggle('on', active);
+      if (active) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    }));
+    const v = $('#view'); v.innerHTML = '<div class="loading-state" role="status"><span class="loader"></span><p>Preparing your space…</p></div>';
+    try {
+      const c = await screens[name](v, params);
+      if (navigation !== S.navigation) { if (typeof c === 'function') await c(); return; }
+      if (typeof c === 'function') S.cleanup = c;
+      window.scrollTo(0, 0);
+    } catch (e) {
+      if (navigation !== S.navigation) return;
+      v.innerHTML = `<div class="card error-state"><span class="state-icon">!</span><p class="err">${esc(e.message)}</p><button class="btn sec" data-retry>Try again</button> <button class="btn sec" data-go="home">Back home</button></div>`;
+      v.querySelector('[data-retry]').onclick = () => go(name, params);
+    }
   }
   document.addEventListener('click', (e) => { const g = e.target.closest('[data-go]'); if (g && S.user) { e.preventDefault(); go(g.dataset.go); } });
 
@@ -99,7 +117,7 @@ const CN = (() => {
         <div><label for="gn">Gender (optional)</label><select id="gn" name="gender"><option value="hidden">Prefer not to say</option><option value="male">Male</option><option value="female">Female</option><option value="other">Other</option></select></div></div>` : ''}
       ${needsAcct ? `<label for="em">Email</label><input id="em" name="email" type="email" autocomplete="email"><label for="pw">Password</label><input id="pw" name="password" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}">` : ''}
       ${mode === 'register' ? `<label for="rf">Referral code (optional)</label><input id="rf" name="ref" value="${esc(refCode)}" maxlength="12">` : ''}
-      ${needsProfile ? `<label class="inline mt"><input type="checkbox" name="adult"> <span>I am 18 years or older and I agree to the <a href="/terms.html" target="_blank">Terms</a>, <a href="/privacy.html" target="_blank">Privacy Policy</a> and <a href="/guidelines.html" target="_blank">Community Guidelines</a>.</span></label>` : ''}
+      ${needsProfile ? `<label class="inline mt"><input type="checkbox" name="adult"> <span>I self-declare that I am 18 or older. This checkbox is not identity or age verification. I agree to the <a href="/terms.html" target="_blank">Terms</a>, <a href="/privacy.html" target="_blank">Privacy Policy</a> and <a href="/guidelines.html" target="_blank">Community Guidelines</a>.</span></label>` : ''}
       <p class="err" id="aerr" role="alert"></p><button class="btn block" id="abtn">${mode === 'guest' ? 'Continue as Guest' : mode === 'login' ? 'Login' : 'Create account'}</button></form></div>`;
       sessionStorage.removeItem('cn_msg');
       $$('[data-m]', box).forEach((b) => b.onclick = () => { mode = b.dataset.m; draw(); });
@@ -122,10 +140,11 @@ const CN = (() => {
     await refresh(); const u = S.user, c = S.cfg;
     const notes = await api('/notifications').catch(() => []); const seen = parseInt(localStorage.getItem('cn_seen') || '0');
     const fresh = notes.find((n) => n.id > seen); if (fresh) localStorage.setItem('cn_seen', fresh.id);
-    v.innerHTML = `${fresh ? `<div class="notice">📢 <b>${esc(fresh.title)}</b> — ${esc(fresh.body)}</div>` : ''}
-      <div class="card"><div class="row"><span class="av fit">${esc(u.avatar)}</span><div><b>${esc(u.displayName)}</b> <span class="muted">#${esc(u.tag)}</span><br><span class="small muted">Level ${u.level} · ${u.points} points ${u.isGuest ? '· Guest' : ''}</span></div></div>
-      <p class="small muted" style="margin:10px 0 0">🎁 <b>100% free</b> — unlimited chats and video calls. No Diamonds, no payments.</p></div>
-      <div class="tiles"><button class="tile" data-go="text"><span>💬</span><b>${t('random_chat')}</b><small>Text with a stranger</small></button><button class="tile" data-go="video"><span>🎥</span><b>${t('random_video')}</b><small>Face to face</small></button><button class="tile" data-go="group"><span>👥</span><b>${t('community_chat')}</b><small>Free · up to ${c.groupMax} people</small></button><button class="tile" data-go="lives"><span>🔴</span><b>${t('public_live')}</b><small>Watch or go live</small></button><button class="tile" data-go="discover"><span>🧭</span><b>${t('discover')}</b><small>People online now</small></button><button class="tile" data-go="wallet"><span>🎁</span><b>${t('daily')}</b><small>Free daily bonus</small></button><button class="tile" data-go="ranking"><span>🏆</span><b>${t('ranking')}</b><small>This month</small></button></div>
+    v.innerHTML = `${fresh ? `<div class="notice">✦ <b>${esc(fresh.title)}</b> — ${esc(fresh.body)}</div>` : ''}
+      <section class="welcome-hero"><div class="welcome-copy"><p class="eyebrow">YOUR ORBIT, YOUR PEOPLE</p><h1>Make a little room<br>for <span>good energy.</span></h1><p>Meet someone new, drop into a room, or share a moment with the community.</p><div class="welcome-actions"><button class="btn" data-go="discover">Explore people <span>↗</span></button><button class="btn sec" data-go="video">Start a video</button></div></div><div class="welcome-orbit"><div class="orbit-ring"></div><span class="orbit-emoji one">✦</span><span class="orbit-emoji two">${esc(u.avatar)}</span><span class="orbit-emoji three">◌</span><span class="orbit-core">C</span></div>
+      <div class="welcome-profile"><span class="av fit">${esc(u.avatar)}</span><span><b>${esc(u.displayName)}</b><small>Level ${u.level} · ${u.points} points ${u.isGuest ? '· Guest' : ''}</small></span><span class="welcome-badge">● HERE NOW</span></div></section>
+      <div class="section-title"><div><p class="eyebrow">FIND YOUR MOMENT</p><h2>Choose how to connect</h2></div><span class="muted small">A few ways to make a connection</span></div>
+      <div class="tiles"><button class="tile feature-chat" data-go="text"><span>◌</span><b>${t('random_chat')}</b><small>A simple hello, one on one</small><i>Start a conversation ↗</i></button><button class="tile feature-video" data-go="video"><span>▣</span><b>${t('random_video')}</b><small>Meet face to face</small><i>Step into video ↗</i></button><button class="tile feature-party" data-go="group"><span>◎</span><b>${t('community_chat')}</b><small>Free · up to ${c.groupMax} people</small><i>Join the room ↗</i></button><button class="tile feature-live" data-go="lives"><span>◉</span><b>${t('public_live')}</b><small>Live conversations, shared</small><i>Explore live ↗</i></button><button class="tile feature-discover" data-go="discover"><span>✧</span><b>${t('discover')}</b><small>Find who's around now</small><i>See who's here ↗</i></button><button class="tile feature-moments" data-go="posts"><span>▤</span><b>Moments</b><small>Share something with everyone</small><i>Visit the feed ↗</i></button><button class="tile feature-rewards" data-go="wallet"><span>◇</span><b>${t('daily')}</b><small>A little something each day</small><i>View your wallet ↗</i></button><button class="tile feature-ranking" data-go="ranking"><span>↗</span><b>Community board</b><small>Celebrate active members</small><i>See the board ↗</i></button></div>
       <p class="small muted center mt">Be kind. Never share personal details with strangers. You can <b>Report</b> or <b>Block</b> anyone.</p>`;
   };
 
@@ -146,7 +165,7 @@ const CN = (() => {
   async function recharge(pack) {
     const u = S.user;
     if (u.isGuest) return toast('Create a free account (Me → Save my account) to recharge.', 'error');
-    if (!S.cfg.paymentsEnabled) return toast('Online payment is not set up yet (Razorpay test keys missing).', 'error');
+    if (!S.cfg.paymentsEnabled) return toast('Optional recharge is disabled. Only Razorpay test credentials are accepted; live payments require separate approval.', 'error');
     await loadScript('https://checkout.razorpay.com/v1/checkout.js');
     const o = await api('/payments/create', { method: 'POST', body: { packId: pack } });
     await new Promise((resolve) => {
@@ -164,7 +183,10 @@ const CN = (() => {
       <p class="small muted">Diamonds are virtual and have no cash value. Bonus diamonds are used first.</p></div>
       <div class="card"><h3>Daily Reward</h3><div class="rewards">${r.rewards.map((x, i) => `<div class="day ${i < doneN ? 'done' : ''} ${!r.claimedToday && i === doneN ? 'next' : ''}">Day ${i + 1}<br><b>+${x}</b></div>`).join('')}</div>
         <button class="btn block" id="claim" ${r.claimedToday ? 'disabled' : ''}>${r.claimedToday ? '✔ Claimed today — come back tomorrow' : 'Claim today\'s reward'}</button><p class="small muted">Streak: ${r.streak} day(s). Daily bonus limit: ${r.cap}💎.</p></div>
-      <div class="card"><h3>100% free</h3><p class="small muted">ConnectNow has no payments and no recharge. Chats, video calls, community chat and live rooms are free for everyone.</p></div>
+      <div class="card"><h3>Free core experience</h3><p class="small muted">Chats, video calls, community chat and live rooms are free. Optional recharge is available only when Razorpay test credentials are configured. Live payments remain blocked.</p></div>
+      <div class="card"><h3>Optional recharge · test mode</h3><p class="small muted">Test transactions only. Live payment activation is blocked and requires a separate authorized review.</p>
+        ${c.paymentsEnabled ? `<div class="list">${c.packs.map((p) => `<div class="item"><div class="grow"><b>${esc(p.name)}</b><br><span class="small muted">₹${Number(p.price)} → ${Number(p.diamonds)} 💎</span></div><button class="btn sm fit" data-pack="${esc(p.id)}">Test</button></div>`).join('')}</div>` : '<p class="small muted">Razorpay test credentials are not configured, so checkout is unavailable.</p>'}
+      </div>
       <div class="card"><h3>Invite friends</h3><p class="small muted">Your code: <b>${esc(u.refCode)}</b> — you get ${50}💎 when a friend signs up with it and starts chatting.</p><button class="btn sec sm" id="cp">Copy invite link</button></div>
       <div class="card"><h3>History</h3>${w.tx.length ? `<div class="tw"><table>${w.tx.map((t) => `<tr><td>${esc(label[t.kind] || t.kind)}<br><span class="muted small">${fmt(t.created_at)}</span></td><td style="text-align:right;color:${t.paid_delta + t.bonus_delta >= 0 ? 'var(--ok)' : 'var(--bad)'}">${t.paid_delta + t.bonus_delta >= 0 ? '+' : ''}${t.paid_delta + t.bonus_delta}</td></tr>`).join('')}</table></div>` : '<p class="muted">No activity yet.</p>'}</div>`;
     $('#claim').onclick = (e) => busy(e.target, async () => { const x = await api('/rewards/claim', { method: 'POST' }); toast(x.amount ? `+${x.amount} 💎 added!` : 'Daily bonus limit reached', 'success'); go('wallet'); });
@@ -191,7 +213,7 @@ const CN = (() => {
       <label for="dn">Display name</label><input id="dn" name="displayName" value="${esc(u.displayName)}" maxlength="20"><div class="row"><div><label for="ag">Age (18+)</label><input id="ag" name="age" type="number" value="${u.age || ''}"></div>
       <div><label for="gn">Gender</label><select id="gn" name="gender">${['hidden', 'male', 'female', 'other'].map((g) => `<option ${g === u.gender ? 'selected' : ''} value="${g}">${g === 'hidden' ? 'Prefer not to say' : g}</option>`).join('')}</select></div></div>
       <p class="small muted">Your name is shown as <b>${esc(u.displayName)} #${esc(u.tag)}</b>. Your email is never shown to others.</p><button class="btn block">Save profile</button></form>
-      ${u.isGuest ? `<form class="card" id="up" novalidate><h3>Save my account</h3><p class="small muted">Add an email + password to keep your account and be able to recharge.</p><label for="e2">Email</label><input id="e2" name="email" type="email"><label for="p2">Password</label><input id="p2" name="password" type="password"><button class="btn block mt">Save</button></form>` : `<div class="card small muted">Signed in as ${esc(u.email)}</div>`}
+      ${u.isGuest ? `<form class="card" id="up" novalidate><h3>Save my account</h3><p class="small muted">Add an email + password to keep this account and protect it across devices.</p><label for="e2">Email</label><input id="e2" name="email" type="email"><label for="p2">Password</label><input id="p2" name="password" type="password"><button class="btn block mt">Save</button></form>` : `<div class="card small muted">Signed in as ${esc(u.email)}</div>`}
       <div class="card"><h3>Blocked people</h3>${blocks.length ? blocks.map((b) => `<div class="item row"><span class="av fit">${esc(b.avatar)}</span><span>${esc(b.displayName)} #${esc(b.tag)}</span><button class="btn sm sec fit" data-unb="${b.id}">Unblock</button></div>`).join('') : '<p class="muted small">You have not blocked anyone.</p>'}</div>
       <div class="card"><h3>More</h3><div class="row"><button class="btn sec" data-go="settings">⚙️ ${t('settings')}</button><button class="btn sec" data-go="help">❓ ${t('help')}</button><button class="btn sec" data-go="discover">🧭 ${t('discover')}</button></div></div>
       <div class="card"><button class="btn sec block" id="inst">📲 Install app on this phone</button><p class="small muted" id="insthelp"></p>
@@ -223,11 +245,11 @@ const CN = (() => {
 
   screens.help = async (v) => {
     const faq = [
-      ['Is ConnectNow really free?', 'Yes. Random chat, random video calls, community chat and live rooms are free. There are no payments.'],
+      ['Is ConnectNow really free?', 'Yes. Random chat, random video calls, community chat and live rooms are free. Optional recharge is not needed and is disabled unless an authorized test-mode setup is configured.'],
       ['How do I report someone?', 'During a chat or on a community post, tap Report and choose a reason. The team reviews every report.'],
       ['How do I block someone?', 'During a chat or on a post, tap Block. Blocked people are never matched with you again. You can unblock them under Me → Blocked people.'],
       ['My video call will not connect', 'Allow camera and microphone access in your browser. On a phone the site must be opened over HTTPS. Try another network if it still fails.'],
-      ['How do I delete my account?', 'Go to Me → Delete my account. This removes your profile and cannot be undone.'],
+      ['How do I delete my account?', 'Go to Me → Delete my account. This removes sign-in details, profile identity fields, posts, group messages and report evidence. Required wallet/payment or moderation metadata may remain for legal or fraud-prevention purposes.'],
       ['How do I contact the team?', 'Open About / Contact from the Me or Settings screen, or visit the About page of the website.'],
     ];
     v.innerHTML = `<h2>${t('help')}</h2>` + faq.map(([q, a]) => `<details class="faq card"><summary>${esc(q)}</summary><p class="small muted">${esc(a)}</p></details>`).join('') +
@@ -253,7 +275,6 @@ const CN = (() => {
   }
   async function boot() {
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
-    $('#tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b) go(b.dataset.go); });
     applyLang();
     if (token()) { try { await refresh(); return start(); } catch { localStorage.removeItem('cn_token'); } }
     authScreen();

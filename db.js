@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS users(
   deleted INTEGER NOT NULL DEFAULT 0, diamonds_paid INTEGER NOT NULL DEFAULT 0, diamonds_bonus INTEGER NOT NULL DEFAULT 0,
   points INTEGER NOT NULL DEFAULT 0, free_left INTEGER NOT NULL DEFAULT 10, streak INTEGER NOT NULL DEFAULT 0, last_claim TEXT,
   ref_code TEXT UNIQUE, referred_by INTEGER, ref_paid INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')), last_seen TEXT);
+  created_at TEXT NOT NULL DEFAULT (datetime('now')), last_seen TEXT, deleted_at TEXT);
 CREATE TABLE IF NOT EXISTS wallet_tx(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, kind TEXT NOT NULL, paid_delta INTEGER NOT NULL DEFAULT 0,
   bonus_delta INTEGER NOT NULL DEFAULT 0, reason TEXT, ref TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')));
@@ -41,4 +41,25 @@ CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY AUTOINCREMENT, t
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS admin_logs(id INTEGER PRIMARY KEY AUTOINCREMENT, admin_id INTEGER NOT NULL, action TEXT NOT NULL, detail TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')));
 `);
+db.exec("INSERT INTO settings(key,value) VALUES('text_cost','0'),('video_cost','0') ON CONFLICT(key) DO UPDATE SET value='0'");
+
+// Safe, additive migrations for existing SQLite databases.
+const userColumns = db.prepare("PRAGMA table_info(users)").all().map((c) => c.name);
+if (!userColumns.includes('deleted_at')) db.exec('ALTER TABLE users ADD COLUMN deleted_at TEXT');
+const reportColumns = db.prepare("PRAGMA table_info(reports)").all().map((c) => c.name);
+if (!reportColumns.includes('evidence_deleted_at')) db.exec('ALTER TABLE reports ADD COLUMN evidence_deleted_at TEXT');
+db.exec(`
+CREATE TABLE IF NOT EXISTS payment_events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_id TEXT UNIQUE,
+  razorpay_payment_id TEXT,
+  razorpay_order_id TEXT,
+  event_type TEXT NOT NULL,
+  received_at TEXT NOT NULL DEFAULT (datetime('now')),
+  processed INTEGER NOT NULL DEFAULT 0
+);
+`);
+
+// Report evidence is operationally necessary for only a bounded moderation period.
+db.exec("UPDATE reports SET evidence=NULL, evidence_deleted_at=datetime('now') WHERE evidence IS NOT NULL AND evidence_deleted_at IS NULL AND created_at < datetime('now','-90 days')");
 module.exports = db;

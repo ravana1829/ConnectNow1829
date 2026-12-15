@@ -4,8 +4,22 @@
 <link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icons/icon-192.png"><link rel="apple-touch-icon" href="/icons/icon-192.png">
 <link rel="stylesheet" href="/css/style.css"></head><body>
 <div id="auth" class="wrap" style="max-width:480px;padding-top:30px" hidden></div>
-<div id="app" ><div id="app-shell" hidden>
-<div class="top"><b class="logo" style="font-size:1.2rem">Connect<span style="color:var(--brand2)">Now</span></b><span><span class="pill" id="top-free"></span> <span class="pill" id="top-coins"></span></span></div>
+<div id="app"><div id="app-shell" hidden>
+<aside class="desktop-nav" id="desktop-nav" aria-label="Explore">
+  <a class="rail-brand" href="/app.html"><span class="rail-mark">C</span><span>CONNECT<span>NOW</span><small>PEOPLE, IN MOTION</small></span></a>
+  <p class="rail-label">YOUR SPACE</p>
+  <button data-go="home"><span>⌂</span>Home</button><button data-go="discover"><span>✧</span>Discover</button>
+  <p class="rail-label">MEET &amp; SHARE</p>
+  <button data-go="text"><span>◌</span>Random chat</button><button data-go="video"><span>▣</span>1:1 video</button>
+  <button data-go="group"><span>◎</span>Party room</button><button data-go="lives"><span>◉</span>Live rooms</button>
+  <button data-go="posts"><span>▤</span>Moments</button>
+  <p class="rail-label">YOU</p>
+  <button data-go="wallet"><span>◇</span>Wallet &amp; rewards</button><button data-go="ranking"><span>↗</span>Community board</button>
+  <button data-go="me"><span>○</span>Profile</button><button data-go="settings"><span>⚙</span>Settings</button><button data-go="help"><span>?</span>Help &amp; support</button>
+  <div class="rail-note"><b>Good conversations start with care.</b><small>Keep it kind. Block or report whenever you need.</small><a href="/guidelines.html">Community guidelines ↗</a></div>
+</aside>
+<div class="top"><a class="mobile-brand logo" href="/app.html">Connect<span>Now</span></a><span class="top-pills"><span class="pill" id="top-free"></span><span class="pill" id="top-coins"></span></span><button class="mobile-menu" data-go="settings" aria-label="Open settings">⚙</button></div>
 <main id="view"></main>
-<nav class="tabs" id="tabs" aria-label="Main"><button data-go="home"><span>🏠</span>Home</button><button data-go="posts"><span>📝</span>Community</button><button data-go="wallet"><span>💎</span>Wallet</button><button data-go="me"><span>👤</span>Me</button></nav></div></div><script src="/js/config.js"></script><script src="/js/app.js"></script><script src="/js/rt.js"></script>
+<nav class="tabs" id="tabs" aria-label="Main"><button data-go="home"><span>⌂</span>Home</button><button data-go="posts"><span>▤</span>Moments</button><button data-go="wallet"><span>◇</span>Wallet</button><button data-go="me"><span>○</span>Profile</button></nav>
+</div></div><script src="/js/config.js"></script><script src="/js/app.js"></script><script src="/js/rt.js"></script>
 </body></html>

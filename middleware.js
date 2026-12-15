@@ -17,4 +17,5 @@ function auth(req, res, next) {
   } catch { res.status(401).json({ error: 'Session expired. Please login again' }); }
 }
 const adminOnly = (req, res, next) => (req.user.role === 'admin' ? next() : res.status(403).json({ error: 'Admin access only' }));
-module.exports = { sign, userFromToken, auth, adminOnly };
+const superadminOnly = (req, res, next) => (req.user.role === 'superadmin' ? next() : res.status(403).json({ error: 'Super Admin access only' }));
+module.exports = { sign, userFromToken, auth, adminOnly, superadminOnly };

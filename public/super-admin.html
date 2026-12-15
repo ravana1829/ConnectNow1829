@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101019">
+  <title>Orbit · Super Admin</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="super-admin">
+  <main class="super-shell">
+    <header class="super-header">
+      <a class="super-brand" href="/" aria-label="Orbit home"><span class="super-mark">O</span><span>ORBIT <small>CONTROL</small></span></a>
+      <span class="super-status"><i></i> PRIVILEGED CONSOLE</span>
+    </header>
+    <section id="login" class="super-login card">
+      <p class="eyebrow">RESTRICTED ACCESS</p>
+      <h1>Super Admin</h1>
+      <p class="muted">Sign in with the bootstrap credentials configured on this server.</p>
+      <form id="login-form">
+        <label for="email">Email</label><input id="email" name="email" type="email" autocomplete="username" required>
+        <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required>
+        <p class="err" id="login-error" role="alert"></p>
+        <button class="btn block">Enter console</button>
+      </form>
+    </section>
+    <section id="console" hidden>
+      <div class="super-title">
+        <div><p class="eyebrow">SYSTEM OPERATIONS</p><h1>Control room</h1><p class="muted">Manage administrator access and application data.</p></div>
+        <button class="btn sec fit" id="logout">Sign out</button>
+      </div>
+      <div class="super-grid">
+        <section class="card super-card">
+          <div class="section-head"><div><p class="eyebrow">ACCESS</p><h2>Admin accounts</h2></div><span class="super-count" id="admin-count">—</span></div>
+          <p class="muted small">Normal administrators can moderate and manage settings. They cannot enter this console, create admins, or purge data.</p>
+          <form id="admin-form" class="super-form">
+            <label for="admin-name">Display name</label><input id="admin-name" name="displayName" maxlength="20" placeholder="Operations">
+            <label for="admin-email">Email</label><input id="admin-email" name="email" type="email" autocomplete="off" required>
+            <label for="admin-password">Temporary password</label><input id="admin-password" name="password" type="password" minlength="10" autocomplete="new-password" required>
+            <button class="btn">Create admin</button>
+          </form>
+          <p class="err" id="admin-error" role="alert"></p>
+          <div id="admin-list" class="super-admin-list" aria-live="polite"><p class="muted">Loading accounts…</p></div>
+        </section>
+        <section class="card super-card danger-zone">
+          <p class="eyebrow">IRREVERSIBLE</p><h2>Clear application data</h2>
+          <p class="muted">Removes every other account, posts, messages, reports, payment records, wallet history, notices and audit logs. Keeps your Super Admin login and resets settings to defaults. Live payments remain disabled.</p>
+          <div class="purge-list"><span>01</span> User and community content <span>02</span> Wallet and payment history <span>03</span> Moderation and audit records</div>
+          <form id="purge-form">
+            <label for="purge-word">Type <b>PURGE ALL DATA</b> to continue</label><input id="purge-word" autocomplete="off" required>
+            <label for="purge-password">Confirm your Super Admin password</label><input id="purge-password" type="password" autocomplete="current-password" required>
+            <p class="err" id="purge-error" role="alert"></p>
+            <button class="btn danger block">Permanently purge data</button>
+          </form>
+        </section>
+      </div>
+      <p class="super-foot muted">Changes take effect immediately. There is no undo for a data purge.</p>
+    </section>
+    <div id="toast" class="super-toast" role="status" aria-live="polite"></div>
+  </main>
+  <script src="/js/super-admin.js"></script>
+</body>
+</html>

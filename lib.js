@@ -21,6 +21,7 @@ const getSettings = () => {
   return (cache = s);
 };
 const setSetting = (k, v) => { db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, JSON.stringify(v)); cache = null; };
+const clearSettingsCache = () => { cache = null; };
 
 const httpErr = (status, message, extra) => Object.assign(new Error(message), { status, extra, expose: true });
 const clean = (v, max = 255) => String(v == null ? '' : v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim().slice(0, max);
@@ -64,4 +65,4 @@ function fileReport(reporterId, targetId, source, reason, evidence) {
   return { ok: true };
 }
 
-module.exports = { getSettings, setSetting, httpErr, clean, istDate, level, getUser, publicUser, selfUser, addWallet, spend, addPoints, isBlockedEitherWay, newCode, fileReport, DEFAULTS };
+module.exports = { getSettings, setSetting, clearSettingsCache, httpErr, clean, istDate, level, getUser, publicUser, selfUser, addWallet, spend, addPoints, isBlockedEitherWay, newCode, fileReport, DEFAULTS };

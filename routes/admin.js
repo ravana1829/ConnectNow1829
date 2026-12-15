@@ -17,12 +17,12 @@ router.get('/stats', (req, res) => {
 router.get('/users', (req, res) => {
   const q = `%${clean(req.query.q, 40)}%`;
   res.json(db.prepare(`SELECT id,display_name,tag,email,is_guest,age,gender,role,banned,ban_reason,diamonds_paid,diamonds_bonus,points,created_at FROM users
-    WHERE deleted=0 AND (display_name LIKE ? OR email LIKE ? OR CAST(id AS TEXT)=?) ORDER BY id DESC LIMIT 100`).all(q, q, clean(req.query.q, 40)));
+    WHERE deleted=0 AND role!='superadmin' AND (display_name LIKE ? OR email LIKE ? OR CAST(id AS TEXT)=?) ORDER BY id DESC LIMIT 100`).all(q, q, clean(req.query.q, 40)));
 });
 function setBan(req, id, ban, reason) {
   const u = getUser(id);
   if (!u) throw httpErr(404, 'User not found');
-  if (u.role === 'admin') throw httpErr(400, 'Cannot ban an admin');
+  if (u.role === 'admin' || u.role === 'superadmin') throw httpErr(400, 'Cannot ban an administrator');
   db.prepare('UPDATE users SET banned=?, ban_reason=? WHERE id=?').run(ban ? 1 : 0, ban ? reason : null, id);
   if (ban) req.app.get('rt').kick(id, 'Your account was suspended');
   log(req.user.id, ban ? 'ban' : 'unban', `user ${id}: ${reason || ''}`);
@@ -34,7 +34,8 @@ router.post('/users/:id/ban', (req, res) => {
 });
 router.post('/users/:id/wallet', (req, res) => {
   const id = parseInt(req.params.id), paid = parseInt(req.body.paid) || 0, bonus = parseInt(req.body.bonus) || 0, reason = clean(req.body.reason, 200);
-  if (!getUser(id)) throw httpErr(404, 'User not found');
+  const target = getUser(id);
+  if (!target || target.deleted || target.role === 'superadmin') throw httpErr(404, 'User not found');
   if (reason.length < 5) throw httpErr(400, 'A verified reason (5+ characters) is required');
   if (!paid && !bonus) throw httpErr(400, 'Enter a diamond amount');
   if (Math.abs(paid) > 100000 || Math.abs(bonus) > 100000) throw httpErr(400, 'Amount too large');
@@ -61,7 +62,7 @@ router.post('/lives/:id/stop', (req, res) => { req.app.get('rt').stopLive(parseI
 router.get('/settings', (req, res) => res.json(getSettings()));
 router.put('/settings', (req, res) => {
   const b = req.body, n = (k, min, max) => { if (b[k] === undefined) return; const v = parseInt(b[k]); if (!(v >= min && v <= max)) throw httpErr(400, `${k} must be ${min}-${max}`); setSetting(k, v); };
-  n('free_connections', 0, 1000); n('text_cost', 0, 10000); n('video_cost', 0, 10000); n('free_video_seconds', 10, 3600); n('group_max', 2, 500);
+  n('free_connections', 0, 1000); n('text_cost', 0, 0); n('video_cost', 0, 0); n('free_video_seconds', 10, 3600); n('group_max', 2, 500);
   n('live_max_viewers', 1, 20); n('daily_bonus_cap', 0, 10000); n('referral_reward', 0, 10000); n('referral_max', 0, 1000);
   if (b.packs) {
     if (!Array.isArray(b.packs) || b.packs.length < 1 || b.packs.length > 8 || b.packs.some((p) => !(p.price >= 1 && p.diamonds >= 1) || !/^[a-z0-9]{2,12}$/.test(p.id))) throw httpErr(400, 'Invalid packs');

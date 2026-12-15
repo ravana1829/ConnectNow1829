@@ -1,4 +1,6 @@
 require('dotenv').config();
+require('./payment-events-test')();
+require('./role-purge-test')();
 // Start the server first (npm start), then in another terminal:  npm test
 const { io } = require('socket.io-client');
 const BASE = process.env.BASE || 'http://localhost:5000';
@@ -15,6 +17,11 @@ const rnd = () => Math.random().toString(36).slice(2, 8);
 const guest = async (name) => (await api('/auth/guest', { method: 'POST', body: { displayName: name, age: 25, adult: true } })).data;
 
 (async () => {
+  const [health, site, appPage, adminPage, superAdminPage, policy, appScript] = await Promise.all([
+    fetch(BASE + '/api/health'), fetch(BASE + '/'), fetch(BASE + '/app.html'),
+    fetch(BASE + '/admin.html'), fetch(BASE + '/super-admin.html'), fetch(BASE + '/privacy.html'), fetch(BASE + '/js/app.js')
+  ]);
+  ok('Frontend pages, separate admin consoles and API health are served', [health, site, appPage, adminPage, superAdminPage, policy, appScript].every((r) => r.status === 200));
   // ---- auth & safety ----
   ok('Under-18 guest rejected', (await api('/auth/guest', { method: 'POST', body: { displayName: 'Kid One', age: 16, adult: true } })).status === 400);
   ok('No 18+ confirmation rejected', (await api('/auth/guest', { method: 'POST', body: { displayName: 'Nope Nope', age: 30 } })).status === 400);
@@ -38,8 +45,10 @@ const guest = async (name) => (await api('/auth/guest', { method: 'POST', body: 
   const w = (await api('/wallet', { token: A.token })).data;
   ok('Bonus diamonds recorded separately', w.bonus === 10 && w.paid === 0 && w.tx[0].kind === 'reward');
   ok('Guest cannot recharge', (await api('/payments/create', { method: 'POST', token: A.token, body: { packId: 'p30' } })).status === 403);
-  ok('Recharge without Razorpay keys is refused (no fake success)', (await api('/payments/create', { method: 'POST', token: reg.data.token, body: { packId: 'p30' } })).status === 503);
+  ok('Recharge refuses non-test/live Razorpay credentials', (await api('/payments/create', { method: 'POST', token: reg.data.token, body: { packId: 'p30' } })).status === 503);
   ok('Fake payment verify fails', (await api('/payments/verify', { method: 'POST', token: reg.data.token, body: { razorpay_order_id: 'x', razorpay_payment_id: 'y', razorpay_signature: 'z' } })).status >= 400);
+  ok('Public config reports payment mode honestly', (await api('/config')).data.paymentsEnabled === false && (await api('/config')).data.livePaymentsBlocked === true);
+  ok('Webhook endpoint fails closed without test-mode keys', (await api('/payments/webhook', { method: 'POST', body: { id: 'evt_fake' } })).status === 503);
 
   // ---- random text chat ----
   const sA = await sock(A.token), sB = await sock(B.token);
@@ -77,6 +86,10 @@ const guest = async (name) => (await api('/auth/guest', { method: 'POST', body: 
   const noCoin = await emit(sC, 'queue:join', { mode: 'text' });
   ok('Next connection is free (no Diamonds needed)', !noCoin.error, JSON.stringify(noCoin));
   const adminTok = (await api('/auth/login', { method: 'POST', body: { email: 'admin@connectnow.test', password: (process.env.ADMIN_PASSWORD || 'Admin@12345') } })).data.token;
+  ok('Normal admin cannot list or create admin accounts', (await api('/super-admin/admins', { token: adminTok })).status === 403
+    && (await api('/super-admin/admins', { method: 'POST', token: adminTok, body: { email: 'blocked@example.test', password: 'NeverCreate123' } })).status === 403);
+  ok('Normal admin cannot invoke the data purge route', (await api('/super-admin/purge', { method: 'POST', token: adminTok, body: { confirmation: 'PURGE ALL DATA', password: 'anything' } })).status === 403);
+  ok('Core chat/video prices cannot be changed', (await api('/admin/settings', { method: 'PUT', token: adminTok, body: { text_cost: 1 } })).status === 400);
   ok('Admin wallet change needs a reason', (await api(`/admin/users/${C.user.id}/wallet`, { method: 'POST', token: adminTok, body: { bonus: 100 } })).status === 400);
   ok('Admin adds diamonds with reason', (await api(`/admin/users/${C.user.id}/wallet`, { method: 'POST', token: adminTok, body: { bonus: 100, reason: 'Testing top-up' } })).status === 200);
   await api(`/admin/users/${D.user.id}/wallet`, { method: 'POST', token: adminTok, body: { bonus: 100, reason: 'Testing top-up' } });
@@ -126,7 +139,10 @@ const guest = async (name) => (await api('/auth/guest', { method: 'POST', body: 
   ok('Admin bans user', (await api(`/admin/users/${D.user.id}/ban`, { method: 'POST', token: adminTok, body: { reason: 'Test ban reason' } })).status === 200);
   ok('Banned user is disconnected', (await kicked).reason.length > 0);
   ok('Banned user cannot use API', (await api('/me', { token: D.token })).status === 403);
+  const ePost = await api('/posts', { method: 'POST', token: E.token, body: { text: 'Temporary account post' } });
+  ok('Post deletion cleanup is applied', ePost.status === 201);
   ok('Delete account works (guest)', (await api('/me', { method: 'DELETE', token: E.token, body: {} })).status === 200 && (await api('/me', { token: E.token })).status === 401);
+  ok('Deleted account post is hidden', !(await api('/posts', { token: A.token })).data.some((p) => p.id === ePost.data.id));
   [sA, sB, sC, sD, sE, sF].forEach((s) => s.close());
   console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })().catch((e) => { console.error('Test crashed:', e); process.exit(1); });

@@ -15,7 +15,7 @@ You need **Node.js 22.13 or newer** (Node 24 is fine). No Visual Studio C++ tool
 1. Unzip. In VS Code: **File → Open Folder → connectnow**.
 2. Open a terminal (**Terminal → New Terminal**) and run:
    ```
-   npm install
+   npm ci
    npm start
    ```
 3. Open **http://localhost:5000** in Chrome.
@@ -27,34 +27,36 @@ The server serves everything (website, app and API) — **you do not need Live S
 
 A yellow line *"SQLite is an experimental feature"* is normal.
 
-**Admin login (development):** `admin@connectnow.test` / `Admin@12345` — set in `.env`. **Change it before going live.**
+**Admin login (development):** use the `ADMIN_EMAIL` and `ADMIN_PASSWORD` values in your local `.env`. Set a unique strong password before starting the server for the first time. If no password is configured, the server generates one and prints it once. Never publish `.env`.
+
+**Super Admin:** configure `SUPER_ADMIN_EMAIL` and a separate `SUPER_ADMIN_PASSWORD` (12+ characters with letters and numbers) before first startup. The server creates this account once. Sign in at `/super-admin.html`; `/admin.html` stays the normal moderation console. Super Admins can add/remove normal admins and purge application data. Normal admins cannot use those endpoints. Purging retains only the signed-in Super Admin account and resets settings to defaults; it is irreversible.
 
 ### Try it with two people
 Open the app in a normal window **and** an incognito window, create two Guest accounts (age 18+), and press **Random Chat → Start** in both. They get matched. Video needs camera/microphone permission (works on `localhost`; on the internet it needs HTTPS, which Render gives you).
 
 ## 2. Automatic tests
 
-With the server running, open a second terminal: `npm test` → expect **`51 passed, 0 failed`**.
-It checks: 18+ rules, login, rewards, wallet, free/paid connections, matching, Block/Report, community group limit, live + gifts, admin controls, bans, account deletion.
+With the server running, open a second terminal: `npm test`.
+It checks: signup and login, age self-declaration, rewards and wallet, payment-mode safeguards and webhook idempotency, matching, Block/Report, community group limit, live + gifts, admin controls, bans, account deletion, role boundaries and isolated data purge behavior.
 (To reset all data: stop the server and delete `connectnow.db*`.)
 
-## 3. Decisions I made for you (please confirm or change)
+## 3. Current operating defaults
 
-Your guide said to **decide these before coding**. I chose the simplest consistent rules. You can change the numbers in **Admin → Pricing & Rewards** without coding.
+You can change supported reward and community limits in **Admin → Rewards & Test Packs**. Chat and video costs are locked to zero; the connection counter never creates a paywall.
 
 | Topic | Rule used |
 |---|---|
-| Free connections | First **10 connections** (text *or* video, shared counter) are free. Counter starts at 10 and drops with each new connection. |
-| After free | Text chat **5 💎 per connection**; Video **20 💎 per call**. (I did *not* use "2 free minutes then 5 💎/min" — it conflicts with the 10-free rule. Tell me if you prefer per-minute billing.) |
-| Free video length | Each **free** video call ends after **2 minutes**. Paid calls have no limit. No camera on/off toggle (as you said). |
+| Core experience | Random chat, video, community and live rooms are free. No per-connection Diamonds are charged. |
+| Free connection counter | Defaults to **1,000** for new accounts; it is not a paywall. Text/video costs are locked to zero. |
+| Video duration | Free video sessions default to a **1-hour** limit. |
 | Text chat | No time limit. |
 | Group chat | "ConnectNow Community", max **50** users, free, last 50 messages saved. |
 | Diamonds | **Bought** and **Bonus** diamonds are stored separately; bonus is spent first. Virtual only, no cash value. |
-| Recharge packs | ₹30→100, ₹100 Silver→1,000, ₹200 Gold→2,500, ₹500 Platinum→5,000. |
+| Optional recharge | Checkout is hidden unless Razorpay **test** credentials are configured. Live credentials and live activation fail closed; a separate authorized review is required before any production-payment work. |
 | Daily reward | 7-day streak: 10, 15, 20, 25, 30, 40, 100 bonus 💎; daily bonus cap 150. |
 | Referral | Inviter gets 50 bonus 💎 **after** the friend signs up with the code **and** actually starts a chat (max 20 per user) — reduces fake accounts. |
 | Ranking | Top Users (points), Streamers (gift points), Gifters; resets every month automatically. |
-| Age | **18+ only** (age + confirmation required, even for guests). Safer for random video. |
+| Age | **18+ self-declaration only**. This is not identity or age verification; review the safeguarding and legal requirements before a public launch. |
 | Brand name | **ConnectNow** (you also mentioned "V Lakhar" — decide, then change the name in `public/*.html`, `manifest.webmanifest`, `app.js`). |
 | Points | Points can **not** be withdrawn or converted to money (that needs legal/KYC/fraud work). They only give Level and Ranking. |
 
@@ -65,11 +67,11 @@ Your guide said to **decide these before coding**. I chose the simplest consiste
 **Not included yet (be aware):**
 - **Google Login / Firebase.** Your guide uses Firebase Authentication + Firestore. That needs *your* Firebase project keys, so I built login with email+password and Guest instead (same unique-UID idea), with SQLite as database. Google Login can be added later.
 - **Image sharing in chat and Profile Picture upload** — avatars are emoji for now (safer; image uploads need moderation).
-- **Ads, Missions/Tasks (besides daily reward), Points withdrawal, Admin "permission levels"** (all admins have full access).
-- **Razorpay** is written following Razorpay's documented flow but could not be tested against Razorpay here — test with *your own test keys* (put them in `.env`). Without keys, recharge shows "not set up" — nothing is faked. Add a Razorpay **webhook** before real launch.
+- **Ads, Missions/Tasks (besides daily reward), Points withdrawal, fine-grained permissions among normal Admins** (normal Admins share the same role; Super Admin is a separate, higher-privilege role).
+- **Razorpay live payments are not enabled.** Optional test checkout requires Razorpay test keys and a webhook secret. Webhook signatures, capture amount/currency, idempotency and full refunds are checked; **partial refunds are not supported**. Live payment launch still needs a separate authorized review and provider/legal/operational checks.
 - **Live streaming** uses direct peer-to-peer (good for small audiences — max **8 viewers**). Large audiences need a media server (LiveKit, Agora, etc.).
 - **Video on strict mobile networks** may fail without a **TURN server** (set `TURN_URL` etc. in `.env`).
-- **Moderation:** there is no automatic nudity/abuse detection. Random video platforms attract abuse — you must actively review reports. Consider adding a moderation service before large launch. Legal pages are drafts: get them reviewed.
+- **Moderation:** there is no automatic nudity/abuse detection. Random video platforms attract abuse — you must actively review reports. Report chat evidence is retained for up to 90 days and expired on application startup. Legal pages are drafts: get them reviewed.
 - Data is in SQLite (a single file). **On Render's free plan the disk is erased on every redeploy/restart**, so users and wallets would be lost. For real use, attach a Render **persistent disk** or move to PostgreSQL/Firestore.
 
 ## 5. Put it online with Render (after you are happy locally)
@@ -89,8 +91,9 @@ connectnow/
 ├─ db.js            database tables          lib.js   wallet, settings, reports helpers
 ├─ sockets.js       matching, chat, video signaling, group, live
 ├─ middleware.js    login/role checks
-├─ routes/          auth.js, me.js, payments.js, admin.js
-├─ tests/smoke-test.js
+├─ routes/          auth.js, me.js, payments.js, admin.js, super-admin.js
+├─ public/super-admin.html  isolated privileged console
+├─ tests/            smoke, payment, role-boundary and purge checks
 └─ public/
    ├─ index.html (website)  app.html (app)  admin.html  about/privacy/terms/guidelines.html
    ├─ css/style.css   js/config.js, app.js, rt.js, admin.js, site.js

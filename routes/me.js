@@ -17,10 +17,14 @@ router.get('/discover', auth, (req, res) => {
 // public info (no login needed)
 router.get('/config', (req, res) => {
   const s = getSettings();
+  const key = process.env.RAZORPAY_KEY_ID || '';
+  const testPayments = !!(key.startsWith('rzp_test_') && process.env.RAZORPAY_KEY_SECRET && process.env.PAYMENTS_LIVE_ENABLED !== 'true');
   const ice = [{ urls: 'stun:stun.l.google.com:19302' }];
   if (process.env.TURN_URL) ice.push({ urls: process.env.TURN_URL, username: process.env.TURN_USERNAME, credential: process.env.TURN_CREDENTIAL });
   res.json({ packs: s.packs, textCost: s.text_cost, videoCost: s.video_cost, freeConnections: s.free_connections, freeVideoSeconds: s.free_video_seconds,
-    gifts: s.gifts, groupMax: s.group_max, dailyRewards: s.daily_rewards, iceServers: ice, paymentsEnabled: !!(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) });
+    gifts: s.gifts, groupMax: s.group_max, dailyRewards: s.daily_rewards, iceServers: ice,
+    paymentsEnabled: testPayments, paymentMode: testPayments ? 'test' : 'disabled',
+    livePaymentsBlocked: true });
 });
 
 router.use(auth);
@@ -36,8 +40,14 @@ router.put('/me', (req, res) => {
 router.delete('/me', (req, res) => {
   const u = req.user;
   if (!u.is_guest && !bcrypt.compareSync(String(req.body.password || ''), u.password_hash)) throw httpErr(400, 'Enter your password to delete the account');
-  db.prepare(`UPDATE users SET deleted=1, email=NULL, password_hash=NULL, display_name='Deleted user', avatar='👤', ref_code=NULL WHERE id=?`).run(u.id);
-  db.prepare('UPDATE posts SET hidden=1 WHERE user_id=?').run(u.id);
+  db.transaction(() => {
+    db.prepare(`UPDATE users SET deleted=1, deleted_at=datetime('now'), email=NULL, password_hash=NULL, display_name='Deleted user',
+      avatar='👤', age=NULL, gender='hidden', ref_code=NULL, referred_by=NULL, ref_paid=0 WHERE id=?`).run(u.id);
+    db.prepare('UPDATE posts SET hidden=1 WHERE user_id=?').run(u.id);
+    db.prepare('DELETE FROM group_messages WHERE user_id=?').run(u.id);
+    db.prepare('DELETE FROM blocks WHERE user_id=? OR blocked_id=?').run(u.id, u.id);
+    db.prepare("UPDATE reports SET evidence=NULL, evidence_deleted_at=datetime('now') WHERE reporter_id=? OR target_id=?").run(u.id, u.id);
+  })();
   req.app.get('rt').kick(u.id, 'Account deleted');
   res.json({ ok: true });
 });

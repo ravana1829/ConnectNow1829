@@ -12,7 +12,7 @@
   }
   const toast = (m, t = 'info') => { const d = document.createElement('div'); d.className = 'toast ' + t; d.textContent = m; document.body.appendChild(d); setTimeout(() => d.remove(), 3500); };
   const table = (cols, rows, empty = 'Nothing here.') => rows.length ? `<div class="tw"><table><tr>${cols.map((c) => `<th>${c[0]}</th>`).join('')}</tr>${rows.map((r) => `<tr>${cols.map((c) => `<td>${c[1](r)}</td>`).join('')}</tr>`).join('')}</table></div>` : `<p class="muted">${empty}</p>`;
-  const TABS = [['dash', 'Dashboard'], ['users', 'Users'], ['reports', 'Reports'], ['payments', 'Payments'], ['lives', 'Lives'], ['settings', 'Pricing & Rewards'], ['notify', 'Notifications'], ['logs', 'Audit log']];
+  const TABS = [['dash', 'Dashboard'], ['users', 'Users'], ['reports', 'Reports'], ['payments', 'Payments'], ['lives', 'Lives'], ['settings', 'Rewards & Test Packs'], ['notify', 'Notifications'], ['logs', 'Audit log']];
   const body = $('#body');
   const run = async (fn, ok) => { try { await fn(); if (ok) toast(ok, 'success'); } catch (e) { toast(e.message, 'error'); } };
 
@@ -46,7 +46,7 @@
     },
     async payments() {
       const rows = await api('/payments');
-      body.innerHTML = '<h3>Recharge payments</h3><p class="muted small">Diamonds are added only after Razorpay\'s signature is verified.</p>' + table([['Date', (p) => esc(p.created_at)], ['User', (p) => esc(p.display_name)], ['Pack', (p) => `₹${p.amount} → ${p.diamonds}💎`], ['Status', (p) => esc(p.status)], ['Payment ID', (p) => esc(p.razorpay_payment_id || '-')]], rows, 'No payments yet.');
+      body.innerHTML = '<h3>Recharge payments</h3><p class="muted small">Test-mode only. Live keys and activation remain blocked until separate authorized human approval. Diamonds are added only after verified, idempotent fulfillment.</p>' + table([['Date', (p) => esc(p.created_at)], ['User', (p) => esc(p.display_name)], ['Pack', (p) => `₹${p.amount} → ${p.diamonds}💎`], ['Status', (p) => esc(p.status)], ['Payment ID', (p) => esc(p.razorpay_payment_id || '-')]], rows, 'No payments yet.');
     },
     async lives() {
       const rows = await api('/lives');
@@ -56,7 +56,7 @@
     },
     async settings() {
       const s = await api('/settings'); const f = (k, l) => `<label>${l}<input data-k="${k}" type="number" value="${s[k]}"></label>`;
-      body.innerHTML = `<form class="card" id="sf">${f('free_connections', 'Free connections for new users')}${f('text_cost', 'Text chat cost (💎 per connection after free)')}${f('video_cost', 'Video call cost (💎 per call after free)')}${f('free_video_seconds', 'Free video call length (seconds)')}${f('group_max', 'Community max users')}${f('live_max_viewers', 'Live max viewers')}${f('daily_bonus_cap', 'Daily bonus cap (💎)')}${f('referral_reward', 'Referral reward (💎)')}${f('referral_max', 'Max paid referrals per user')}
+      body.innerHTML = `<form class="card" id="sf"><p class="small muted">Chat and video remain free; no Diamonds are charged for connections.</p>${f('free_connections', 'Free connections for new users')}${f('free_video_seconds', 'Free video call length (seconds)')}${f('group_max', 'Community max users')}${f('live_max_viewers', 'Live max viewers')}${f('daily_bonus_cap', 'Daily bonus cap (💎)')}${f('referral_reward', 'Referral reward (💎)')}${f('referral_max', 'Max paid referrals per user')}
         <label>7-day rewards (comma separated, 7 numbers)<input id="dr" value="${s.daily_rewards.join(',')}"></label>
         <label>Recharge packs (JSON: id, name, price ₹, diamonds)<textarea id="pk" rows="6">${esc(JSON.stringify(s.packs, null, 1))}</textarea></label>
         <p class="muted small">New users get the "free connections" value; existing users keep what they have left. Virtual Diamonds have no cash value.</p><button class="btn">Save settings</button></form>`;

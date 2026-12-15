@@ -49,10 +49,12 @@ const corsCheck = (origin, cb) => {
 };
 const app = express();
 app.set('trust proxy', 1); // needed behind Render's proxy so rate limits see the real IP
-app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' }, contentSecurityPolicy: { directives: {
-  defaultSrc: ["'self'"], scriptSrc: ["'self'", 'https://checkout.razorpay.com'], styleSrc: ["'self'", "'unsafe-inline'"],
-  imgSrc: ["'self'", 'data:', 'blob:'], mediaSrc: ["'self'", 'blob:'], connectSrc: ["'self'", 'ws:', 'wss:', 'https://lumberjack.razorpay.com'],
-  frameSrc: ['https://api.razorpay.com', 'https://checkout.razorpay.com'], objectSrc: ["'none'"], baseUri: ["'self'"], formAction: ["'self'"] } } }));
+// Gmail login (Google Identity Services) needs accounts.google.com, a referrer and popups that can talk back.
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' }, crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+  referrerPolicy: { policy: 'strict-origin-when-cross-origin' }, contentSecurityPolicy: { directives: {
+  defaultSrc: ["'self'"], scriptSrc: ["'self'", 'https://checkout.razorpay.com', 'https://accounts.google.com'], styleSrc: ["'self'", "'unsafe-inline'", 'https://accounts.google.com'],
+  imgSrc: ["'self'", 'data:', 'blob:', 'https://media.tenor.com', 'https://*.giphy.com'], mediaSrc: ["'self'", 'blob:'], connectSrc: ["'self'", 'ws:', 'wss:', 'https://lumberjack.razorpay.com', 'https://accounts.google.com'],
+  frameSrc: ['https://api.razorpay.com', 'https://checkout.razorpay.com', 'https://accounts.google.com'], objectSrc: ["'none'"], baseUri: ["'self'"], formAction: ["'self'"] } } }));
 app.use(cors({ origin: corsCheck }));
 
 const server = http.createServer(app);
@@ -60,6 +62,7 @@ app.set('rt', require('./sockets')(server, corsCheck));
 
 app.get('/api/health', (req, res) => res.json({ ok: true, name: 'ConnectNow' }));
 app.use('/api/payments', require('./routes/payments'));
+app.use('/api/media', require('./routes/media')); // raw file uploads: before the small JSON body limit
 app.use(express.json({ limit: '50kb' }));
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/admin', require('./routes/admin'));
@@ -67,6 +70,8 @@ app.use('/api/super-admin', require('./routes/super-admin'));
 app.use('/api', require('./routes/me'));
 app.use('/api', (req, res) => res.status(404).json({ error: 'API route not found' }));
 app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
+// Chat photos / videos / GIFs (random file names). Never run as a page: download-safe headers.
+app.use('/media', express.static(require('./lib/media').MEDIA_DIR, { maxAge: '1d', setHeaders: (res) => { res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'"); res.setHeader('X-Content-Type-Options', 'nosniff'); } }));
 
 app.use((err, req, res, next) => {
   if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid request data' });

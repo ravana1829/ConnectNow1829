@@ -33,6 +33,11 @@ function fixtureDb() {
     CREATE TABLE posts(id INTEGER PRIMARY KEY AUTOINCREMENT);
     CREATE TABLE notifications(id INTEGER PRIMARY KEY);
     CREATE TABLE admin_logs(id INTEGER PRIMARY KEY);
+    CREATE TABLE login_events(id INTEGER PRIMARY KEY);
+    CREATE TABLE friends(id INTEGER PRIMARY KEY);
+    CREATE TABLE group_bans(id INTEGER PRIMARY KEY);
+    CREATE TABLE groups(id INTEGER PRIMARY KEY);
+    CREATE TABLE media(id INTEGER PRIMARY KEY);
   `);
   db.transaction = (fn) => (...args) => {
     db.exec('BEGIN');
@@ -56,7 +61,7 @@ function run() {
       db.prepare(`INSERT INTO users(id,uid,email,password_hash,is_guest,display_name,role)
         VALUES(2,'member','member@example.test','hash',0,'Member','user')`).run();
       db.prepare("INSERT INTO settings(key,value) VALUES('text_cost','99')").run();
-      for (const table of ['wallet_tx', 'points_log', 'payments', 'payment_events', 'blocks', 'reports', 'group_messages', 'posts', 'notifications', 'admin_logs']) {
+      for (const table of ['wallet_tx', 'points_log', 'payments', 'payment_events', 'blocks', 'reports', 'group_messages', 'posts', 'notifications', 'admin_logs', 'login_events', 'friends', 'group_bans', 'groups', 'media']) {
         db.exec(`INSERT INTO ${table} DEFAULT VALUES`);
       }
 
@@ -77,7 +82,7 @@ function run() {
       assert.deepEqual(JSON.parse(db.prepare("SELECT value FROM settings WHERE key='packs'").get().value), DEFAULTS.packs);
       assert.equal(db.prepare("SELECT COUNT(*) count FROM sqlite_sequence WHERE name='posts'").get().count, 0);
       assert.equal(db.prepare("SELECT seq FROM sqlite_sequence WHERE name='users'").get().seq, 1);
-      for (const table of ['wallet_tx', 'points_log', 'payments', 'payment_events', 'blocks', 'reports', 'group_messages', 'posts', 'notifications', 'admin_logs']) {
+      for (const table of ['wallet_tx', 'points_log', 'payments', 'payment_events', 'blocks', 'reports', 'group_messages', 'posts', 'notifications', 'admin_logs', 'login_events', 'friends', 'group_bans', 'groups', 'media']) {
         assert.equal(db.prepare(`SELECT COUNT(*) count FROM ${table}`).get().count, 0, `${table} was not purged`);
       }
     console.log('✅ Super Admin role boundaries and isolated data-purge tests');

@@ -3,7 +3,7 @@ const bcrypt = require('bcryptjs');
 const rateLimit = require('express-rate-limit');
 const db = require('../db');
 const { auth } = require('../middleware');
-const { httpErr, clean, istDate, getUser, publicUser, selfUser, addWallet, addPoints, getSettings, fileReport, level, isBlockedEitherWay } = require('../lib');
+const { LANGUAGES, COUNTRIES, httpErr, clean, istDate, getUser, publicUser, selfUser, addWallet, addPoints, getSettings, fileReport, level, isBlockedEitherWay } = require('../lib');
 const { profileFields } = require('./auth');
 
 // people online right now (for the Discover screen)
@@ -24,7 +24,7 @@ router.get('/config', (req, res) => {
   res.json({ packs: s.packs, textCost: s.text_cost, videoCost: s.video_cost, freeConnections: s.free_connections, freeVideoSeconds: s.free_video_seconds,
     gifts: s.gifts, groupMax: s.group_max, dailyRewards: s.daily_rewards, iceServers: ice,
     paymentsEnabled: testPayments, paymentMode: testPayments ? 'test' : 'disabled',
-    livePaymentsBlocked: true });
+    livePaymentsBlocked: true, languages: LANGUAGES, countries: COUNTRIES, googleClientId: process.env.GOOGLE_CLIENT_ID || '' });
 });
 
 router.use(auth);
@@ -34,18 +34,24 @@ router.get('/me', (req, res) => res.json({ user: selfUser(getUser(req.user.id)) 
 router.put('/me', (req, res) => {
   const f = profileFields({ ...req.body, adult: undefined });
   const avatar = clean(req.body.avatar, 8) || req.user.avatar;
-  db.prepare('UPDATE users SET display_name=?, age=?, gender=?, avatar=? WHERE id=?').run(f.displayName, f.age, f.gender, avatar, req.user.id);
+  const language = LANGUAGES.includes(req.body.language) ? req.body.language : null;
+  const country = Object.hasOwn(COUNTRIES, req.body.country) ? req.body.country : null;
+  db.prepare('UPDATE users SET display_name=?, age=?, gender=?, avatar=?, language=?, country=? WHERE id=?').run(f.displayName, f.age, f.gender, avatar, language, country, req.user.id);
   res.json({ user: selfUser(getUser(req.user.id)) });
 });
 router.delete('/me', (req, res) => {
   const u = req.user;
-  if (!u.is_guest && !bcrypt.compareSync(String(req.body.password || ''), u.password_hash)) throw httpErr(400, 'Enter your password to delete the account');
+  // Guests and Gmail-only accounts have no password; they are already authenticated by their login token.
+  if (u.password_hash && !bcrypt.compareSync(String(req.body.password || ''), u.password_hash)) throw httpErr(400, 'Enter your password to delete the account');
+  for (const g of db.prepare('SELECT * FROM groups WHERE owner_id=?').all(u.id)) deleteGroup(req.app.get('rt'), g); // groups the user made go too
+  require('../lib/media').deleteUserMedia(u.id); // their chat photos / videos
   db.transaction(() => {
-    db.prepare(`UPDATE users SET deleted=1, deleted_at=datetime('now'), email=NULL, password_hash=NULL, display_name='Deleted user',
+    db.prepare(`UPDATE users SET deleted=1, deleted_at=datetime('now'), email=NULL, password_hash=NULL, google_sub=NULL, display_name='Deleted user',
       avatar='👤', age=NULL, gender='hidden', ref_code=NULL, referred_by=NULL, ref_paid=0 WHERE id=?`).run(u.id);
     db.prepare('UPDATE posts SET hidden=1 WHERE user_id=?').run(u.id);
     db.prepare('DELETE FROM group_messages WHERE user_id=?').run(u.id);
     db.prepare('DELETE FROM blocks WHERE user_id=? OR blocked_id=?').run(u.id, u.id);
+    db.prepare('DELETE FROM friends WHERE user_id=? OR friend_id=?').run(u.id, u.id);
     db.prepare("UPDATE reports SET evidence=NULL, evidence_deleted_at=datetime('now') WHERE reporter_id=? OR target_id=?").run(u.id, u.id);
   })();
   req.app.get('rt').kick(u.id, 'Account deleted');
@@ -112,7 +118,9 @@ router.post('/blocks', (req, res) => {
   const id = parseInt(req.body.userId);
   if (!id || id === req.user.id || !getUser(id)) throw httpErr(400, 'Invalid user');
   db.prepare('INSERT OR IGNORE INTO blocks(user_id,blocked_id) VALUES(?,?)').run(req.user.id, id);
+  removeFriendRows(req.user.id, id); // blocking also ends a friendship or request
   req.app.get('rt').afterBlock(req.user.id, id);
+  req.app.get('rt').notify(id, 'friends:changed', {});
   res.json({ ok: true });
 });
 router.delete('/blocks/:id', (req, res) => { db.prepare('DELETE FROM blocks WHERE user_id=? AND blocked_id=?').run(req.user.id, parseInt(req.params.id)); res.json({ ok: true }); });
@@ -122,5 +130,112 @@ router.post('/report', (req, res) => {
 });
 router.get('/notifications', (req, res) => res.json(db.prepare('SELECT * FROM notifications ORDER BY id DESC LIMIT 5').all()));
 router.get('/lives', (req, res) => res.json(req.app.get('rt').listLives(req.user.id)));
+
+// ---- community groups ----
+// id 0 is the default "Public Group" everyone enters first; other groups are rows in `groups`.
+const GROUP_AVATARS = ['🌐', '💬', '🎮', '🎵', '📚', '⚽', '🎬', '💼', '❤️', '🔥', '🌟', '🍿', '✈️', '🍕'];
+const MAX_GROUPS_PER_USER = 3;
+const groupShape = (g, me, counts) => ({ id: g.id, slug: g.slug, name: g.name, avatar: g.avatar, private: !!g.is_private,
+  count: counts[g.id] || 0, mine: g.owner_id === me });
+function groupFields(body, existing) {
+  const name = clean(body.name, 30); if (name.length < 3) throw httpErr(400, 'Group name needs 3–30 characters');
+  const avatar = GROUP_AVATARS.includes(body.avatar) ? body.avatar : GROUP_AVATARS[1];
+  const isPrivate = !!body.isPrivate, password = String(body.password || '');
+  let hash = existing && existing.is_private ? existing.password_hash : null;
+  if (isPrivate) {
+    if (password) { if (password.length < 4 || password.length > 30) throw httpErr(400, 'Password needs 4–30 characters'); hash = bcrypt.hashSync(password, 10); }
+    if (!hash) throw httpErr(400, 'Set a password for the private group');
+  } else hash = null;
+  return { name, avatar, isPrivate: isPrivate ? 1 : 0, hash };
+}
+const ownGroup = (me, id) => { const g = db.prepare('SELECT * FROM groups WHERE id=?').get(id); if (!g) throw httpErr(404, 'Group not found'); if (g.owner_id !== me) throw httpErr(403, 'Only the group owner can do this'); return g; };
+
+router.get('/groups', (req, res) => {
+  const counts = req.app.get('rt').groupCounts(), me = req.user.id;
+  const rows = db.prepare('SELECT * FROM groups').all().map((g) => groupShape(g, me, counts))
+    .sort((a, b) => (a.private - b.private) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  res.json({ groups: [{ id: 0, slug: null, name: 'Public Group', avatar: '🌐', private: false, count: counts[0] || 0, mine: false, main: true }, ...rows],
+    avatars: GROUP_AVATARS, canCreate: db.prepare('SELECT COUNT(*) n FROM groups WHERE owner_id=?').get(me).n < MAX_GROUPS_PER_USER });
+});
+router.get('/groups/link/:slug', (req, res) => {
+  const g = db.prepare('SELECT * FROM groups WHERE slug=?').get(String(req.params.slug));
+  if (!g) throw httpErr(404, 'This group link is not valid any more');
+  res.json({ group: groupShape(g, req.user.id, req.app.get('rt').groupCounts()) });
+});
+router.post('/groups', (req, res) => {
+  const me = req.user.id;
+  if (db.prepare('SELECT COUNT(*) n FROM groups WHERE owner_id=?').get(me).n >= MAX_GROUPS_PER_USER) throw httpErr(400, `You can create up to ${MAX_GROUPS_PER_USER} groups`);
+  const f = groupFields(req.body), slug = require('crypto').randomBytes(6).toString('base64url');
+  const i = db.prepare('INSERT INTO groups(slug,name,avatar,is_private,password_hash,owner_id) VALUES(?,?,?,?,?,?)').run(slug, f.name, f.avatar, f.isPrivate, f.hash, me);
+  const g = db.prepare('SELECT * FROM groups WHERE id=?').get(Number(i.lastInsertRowid));
+  res.status(201).json({ group: groupShape(g, me, {}), link: '/app.html?g=' + slug });
+});
+router.put('/groups/:id', (req, res) => {
+  const g = ownGroup(req.user.id, parseInt(req.params.id)), f = groupFields(req.body, g);
+  db.prepare('UPDATE groups SET name=?, avatar=?, is_private=?, password_hash=? WHERE id=?').run(f.name, f.avatar, f.isPrivate, f.hash, g.id);
+  req.app.get('rt').groupChanged(g.id, !!req.body.password || !f.isPrivate);
+  res.json({ group: groupShape(db.prepare('SELECT * FROM groups WHERE id=?').get(g.id), req.user.id, req.app.get('rt').groupCounts()) });
+});
+function deleteGroup(rt, g) {
+  rt.closeGroup(g.id, 'This group was deleted');
+  db.prepare('DELETE FROM group_messages WHERE group_id=?').run(g.id);
+  db.prepare('DELETE FROM group_bans WHERE group_id=?').run(g.id);
+  db.prepare('DELETE FROM groups WHERE id=?').run(g.id);
+}
+router.delete('/groups/:id', (req, res) => { deleteGroup(req.app.get('rt'), ownGroup(req.user.id, parseInt(req.params.id))); res.json({ ok: true }); });
+
+// ---- user profiles + friends ----
+// relation of me to other: 'self' | 'friends' | 'sent' (I asked) | 'received' (they asked) | 'none'
+function relation(me, other) {
+  if (me === other) return 'self';
+  const r = db.prepare('SELECT user_id, status FROM friends WHERE (user_id=? AND friend_id=?) OR (user_id=? AND friend_id=?)').get(me, other, other, me);
+  if (!r) return 'none';
+  if (r.status === 'accepted') return 'friends';
+  return r.user_id === me ? 'sent' : 'received';
+}
+function removeFriendRows(a, b) { db.prepare('DELETE FROM friends WHERE (user_id=? AND friend_id=?) OR (user_id=? AND friend_id=?)').run(a, b, b, a); }
+// A profile others may see: not deleted, not banned, and nobody blocked anybody (I can still open someone I blocked, to unblock).
+function visibleUser(me, id) {
+  const u = getUser(id);
+  if (!u || u.deleted || u.banned || u.role !== 'user' && u.id !== me) throw httpErr(404, 'This profile is not available');
+  if (db.prepare('SELECT 1 FROM blocks WHERE user_id=? AND blocked_id=?').get(id, me)) throw httpErr(404, 'This profile is not available');
+  return u;
+}
+const friendIds = (me) => db.prepare(`SELECT CASE WHEN user_id=? THEN friend_id ELSE user_id END id FROM friends
+  WHERE status='accepted' AND (user_id=? OR friend_id=?)`).all(me, me, me).map((r) => r.id);
+
+router.get('/users/:id', (req, res) => {
+  const me = req.user.id, u = visibleUser(me, parseInt(req.params.id));
+  const rt = req.app.get('rt');
+  res.json({ user: { ...publicUser(u), joined: u.created_at, online: rt.onlineIds().includes(u.id) }, relation: relation(me, u.id),
+    blocked: !!db.prepare('SELECT 1 FROM blocks WHERE user_id=? AND blocked_id=?').get(me, u.id), friends: friendIds(u.id).length });
+});
+router.get('/friends', (req, res) => {
+  const me = req.user.id, live = (u) => u && !u.deleted && !u.banned;
+  const requests = db.prepare("SELECT user_id id FROM friends WHERE friend_id=? AND status='pending' ORDER BY created_at DESC").all(me).map((r) => getUser(r.id)).filter(live).map(publicUser);
+  const sent = db.prepare("SELECT friend_id id FROM friends WHERE user_id=? AND status='pending'").all(me).map((r) => r.id);
+  res.json({ friends: friendIds(me).map(getUser).filter(live).map(publicUser), requests, sent });
+});
+// Send a request; if they already asked me, this accepts it.
+router.post('/friends/:id', (req, res) => {
+  const me = req.user.id, id = parseInt(req.params.id); if (id === me) throw httpErr(400, 'That is you');
+  visibleUser(me, id);
+  if (isBlockedEitherWay(me, id)) throw httpErr(400, 'Unblock this person first');
+  const rel = relation(me, id);
+  if (rel === 'received') db.prepare("UPDATE friends SET status='accepted' WHERE user_id=? AND friend_id=?").run(id, me);
+  else if (rel === 'none') {
+    const pending = db.prepare("SELECT COUNT(*) n FROM friends WHERE user_id=? AND status='pending'").get(me).n;
+    if (pending >= 100) throw httpErr(429, 'Too many pending friend requests');
+    db.prepare("INSERT INTO friends(user_id,friend_id,status) VALUES(?,?,'pending')").run(me, id);
+  }
+  req.app.get('rt').notify(id, 'friends:changed', {});
+  res.json({ ok: true, relation: relation(me, id) });
+});
+// Cancel my request, decline theirs, or unfriend.
+router.delete('/friends/:id', (req, res) => {
+  const me = req.user.id, id = parseInt(req.params.id);
+  removeFriendRows(me, id); req.app.get('rt').notify(id, 'friends:changed', {});
+  res.json({ ok: true, relation: 'none' });
+});
 
 module.exports = router;

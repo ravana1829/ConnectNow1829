@@ -5,6 +5,7 @@ const rateLimit = require('express-rate-limit');
 const db = require('../db');
 const { sign, auth } = require('../middleware');
 const { httpErr, clean, selfUser, getUser, newCode, getSettings } = require('../lib');
+const { recordLogin } = require('../lib/devices');
 
 const limiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 60, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many attempts. Try again in 15 minutes.' } });
 const isEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e) && e.length <= 120;
@@ -33,7 +34,8 @@ const reply = (res, u, code = 200) => res.status(code).json({ token: sign(u), us
 
 router.post('/guest', limiter, (req, res) => {
   if (req.body.adult !== true) throw httpErr(400, 'Please confirm that you are 18 or older');
-  reply(res, makeUser({ guest: true, ...profileFields(req.body) }), 201);
+  const u = makeUser({ guest: true, ...profileFields(req.body) });
+  recordLogin(req, u, 'guest'); reply(res, u, 201);
 });
 router.post('/register', limiter, (req, res) => {
   const email = clean(req.body.email, 120).toLowerCase(), password = String(req.body.password || '');
@@ -44,15 +46,61 @@ router.post('/register', limiter, (req, res) => {
   if (db.prepare('SELECT 1 FROM users WHERE email=?').get(email)) throw httpErr(409, 'This email is already registered. Please login.');
   const ref = clean(req.body.ref, 12).toUpperCase();
   const referrer = ref ? db.prepare('SELECT id FROM users WHERE ref_code=? AND deleted=0').get(ref) : null;
-  reply(res, makeUser({ email, hash: bcrypt.hashSync(password, 10), guest: false, ...f, referredBy: referrer ? referrer.id : null }), 201);
+  const u = makeUser({ email, hash: bcrypt.hashSync(password, 10), guest: false, ...f, referredBy: referrer ? referrer.id : null });
+  recordLogin(req, u, 'register'); reply(res, u, 201);
 });
 router.post('/login', limiter, (req, res) => {
   const email = clean(req.body.email, 120).toLowerCase();
   const u = db.prepare('SELECT * FROM users WHERE email=? AND deleted=0').get(email);
-  if (!u || !bcrypt.compareSync(String(req.body.password || ''), u.password_hash)) throw httpErr(401, 'Incorrect email or password');
+  if (!u || !u.password_hash || !bcrypt.compareSync(String(req.body.password || ''), u.password_hash)) {
+    throw httpErr(401, u && u.google_sub && !u.password_hash ? 'This account uses Gmail login. Please use the Gmail button.' : 'Incorrect email or password');
+  }
   if (u.banned) throw httpErr(403, 'Your account is suspended. ' + (u.ban_reason || ''));
   db.prepare("UPDATE users SET last_seen=datetime('now') WHERE id=?").run(u.id);
-  reply(res, u);
+  recordLogin(req, u, 'login'); reply(res, u);
+});
+
+// ---- Gmail (Google) one-click login ----
+// The browser gets a signed ID token from Google; we ask Google to check it and that it was made for our client id.
+async function verifyGoogle(credential) {
+  const clientId = process.env.GOOGLE_CLIENT_ID;
+  if (!clientId) throw httpErr(503, 'Gmail login is not set up on this server yet');
+  if (typeof credential !== 'string' || credential.length < 20 || credential.length > 4096) throw httpErr(400, 'Invalid Gmail sign-in. Please try again.');
+  let r;
+  try { r = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(credential), { signal: AbortSignal.timeout(8000) }); }
+  catch { throw httpErr(502, 'Could not reach Google. Please try again.'); }
+  const t = await r.json().catch(() => ({}));
+  const verified = t.email_verified === true || t.email_verified === 'true';
+  if (!r.ok || t.aud !== clientId || !['accounts.google.com', 'https://accounts.google.com'].includes(t.iss)
+    || !t.sub || !verified || !(Number(t.exp) * 1000 > Date.now())) throw httpErr(401, 'Gmail sign-in failed. Please try again.');
+  return { sub: String(t.sub), email: clean(t.email, 120).toLowerCase() };
+}
+router.post('/google', limiter, async (req, res) => {
+  const g = await verifyGoogle(req.body.credential);
+  let u = db.prepare('SELECT * FROM users WHERE google_sub=? AND deleted=0').get(g.sub);
+  if (!u && g.email) {
+    // An existing email account with the same (Google-verified) address is linked to this Google account.
+    u = db.prepare('SELECT * FROM users WHERE email=? AND deleted=0').get(g.email);
+    if (u && u.role !== 'user') throw httpErr(403, 'Staff accounts must use their own login page');
+    if (u) db.prepare('UPDATE users SET google_sub=? WHERE id=?').run(g.sub, u.id);
+  }
+  if (u) {
+    if (u.banned) throw httpErr(403, 'Your account is suspended. ' + (u.ban_reason || ''));
+    db.prepare("UPDATE users SET last_seen=datetime('now') WHERE id=?").run(u.id);
+    recordLogin(req, u, 'google'); return reply(res, getUser(u.id));
+  }
+  // First Gmail login: the app must ask for the profile (name, age, 18+) before the account is created.
+  if (req.body.displayName === undefined) return res.json({ needsProfile: true, email: g.email });
+  if (req.body.adult !== true) throw httpErr(400, 'Please confirm that you are 18 or older');
+  const f = profileFields(req.body);
+  const ref = clean(req.body.ref, 12).toUpperCase();
+  const referrer = ref ? db.prepare('SELECT id FROM users WHERE ref_code=? AND deleted=0').get(ref) : null;
+  const created = db.transaction(() => {
+    const nu = makeUser({ email: g.email || null, guest: false, ...f, referredBy: referrer ? referrer.id : null });
+    db.prepare('UPDATE users SET google_sub=? WHERE id=?').run(g.sub, nu.id);
+    return getUser(nu.id);
+  })();
+  recordLogin(req, created, 'google'); reply(res, created, 201);
 });
 // A guest can keep the same account by adding email + password
 router.post('/upgrade', auth, limiter, (req, res) => {

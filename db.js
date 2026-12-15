@@ -60,6 +60,59 @@ CREATE TABLE IF NOT EXISTS payment_events(
 );
 `);
 
+// Gmail (Google) sign-in: the Google account id linked to a user. SQLite allows many NULLs in a UNIQUE index.
+if (!userColumns.includes('language')) db.exec('ALTER TABLE users ADD COLUMN language TEXT');
+if (!userColumns.includes('country')) db.exec('ALTER TABLE users ADD COLUMN country TEXT');
+if (!userColumns.includes('google_sub')) db.exec('ALTER TABLE users ADD COLUMN google_sub TEXT');
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub)');
+
+// Login history per device, so moderators can see several accounts made on one device.
+// device_id is a random id the app keeps in the browser; ip is shown to Super Admins only.
+db.exec(`
+CREATE TABLE IF NOT EXISTS login_events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  device_id TEXT,
+  ip TEXT,
+  method TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_login_events_device ON login_events(device_id);
+CREATE INDEX IF NOT EXISTS idx_login_events_user ON login_events(user_id);
+`);
+// Friends: one row per request (from user_id to friend_id). status 'pending' until the other person accepts.
+db.exec(`
+CREATE TABLE IF NOT EXISTS friends(
+  user_id INTEGER NOT NULL,
+  friend_id INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY(user_id, friend_id)
+);
+CREATE INDEX IF NOT EXISTS idx_friends_friend ON friends(friend_id);
+`);
+// Community groups made by users. The default "Public Group" is not a row: its messages have group_id NULL.
+// slug is the random part of the invite link. Private groups need a password (stored hashed).
+db.exec(`
+CREATE TABLE IF NOT EXISTS groups(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  avatar TEXT NOT NULL,
+  is_private INTEGER NOT NULL DEFAULT 0,
+  password_hash TEXT,
+  owner_id INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_groups_owner ON groups(owner_id);
+CREATE TABLE IF NOT EXISTS group_bans(group_id INTEGER NOT NULL, user_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY(group_id, user_id));
+`);
+if (!db.prepare('PRAGMA table_info(group_messages)').all().some((c) => c.name === 'group_id')) db.exec('ALTER TABLE group_messages ADD COLUMN group_id INTEGER');
+db.exec('CREATE INDEX IF NOT EXISTS idx_group_messages_group ON group_messages(group_id, id)');
+if (!db.prepare('PRAGMA table_info(group_messages)').all().some((c) => c.name === 'media')) db.exec('ALTER TABLE group_messages ADD COLUMN media TEXT'); // JSON {url, kind}
+// Device and IP history is kept for a bounded period only.
+db.exec("DELETE FROM login_events WHERE created_at < datetime('now','-180 days')");
+
 // Report evidence is operationally necessary for only a bounded moderation period.
 db.exec("UPDATE reports SET evidence=NULL, evidence_deleted_at=datetime('now') WHERE evidence IS NOT NULL AND evidence_deleted_at IS NULL AND created_at < datetime('now','-90 days')");
 module.exports = db;

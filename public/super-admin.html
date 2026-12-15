@@ -54,6 +54,12 @@
           </form>
         </section>
       </div>
+      <section class="card super-card super-devices">
+        <div class="section-head"><div><p class="eyebrow">SAFETY</p><h2>Devices &amp; IP addresses</h2></div><span class="super-count" id="device-count">—</span></div>
+        <p class="muted small">Accounts that logged in or signed up from the same device, with the IP addresses used. Only Super Admins can see IP addresses.</p>
+        <form id="device-form" class="row"><input id="device-q" placeholder="Search device ID, user name or user ID" autocomplete="off"><button class="btn fit">Search</button></form>
+        <div id="device-list" class="mt" aria-live="polite"><p class="muted">Loading devices…</p></div>
+      </section>
       <p class="super-foot muted">Changes take effect immediately. There is no undo for a data purge.</p>
     </section>
     <div id="toast" class="super-toast" role="status" aria-live="polite"></div>

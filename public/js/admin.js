@@ -12,7 +12,7 @@
   }
   const toast = (m, t = 'info') => { const d = document.createElement('div'); d.className = 'toast ' + t; d.textContent = m; document.body.appendChild(d); setTimeout(() => d.remove(), 3500); };
   const table = (cols, rows, empty = 'Nothing here.') => rows.length ? `<div class="tw"><table><tr>${cols.map((c) => `<th>${c[0]}</th>`).join('')}</tr>${rows.map((r) => `<tr>${cols.map((c) => `<td>${c[1](r)}</td>`).join('')}</tr>`).join('')}</table></div>` : `<p class="muted">${empty}</p>`;
-  const TABS = [['dash', 'Dashboard'], ['users', 'Users'], ['reports', 'Reports'], ['payments', 'Payments'], ['lives', 'Lives'], ['settings', 'Rewards & Test Packs'], ['notify', 'Notifications'], ['logs', 'Audit log']];
+  const TABS = [['dash', 'Dashboard'], ['users', 'Users'], ['devices', 'Devices'], ['reports', 'Reports'], ['payments', 'Payments'], ['lives', 'Lives'], ['settings', 'Rewards & Test Packs'], ['notify', 'Notifications'], ['logs', 'Audit log']];
   const body = $('#body');
   const run = async (fn, ok) => { try { await fn(); if (ok) toast(ok, 'success'); } catch (e) { toast(e.message, 'error'); } };
 
@@ -36,6 +36,18 @@
         if (b.dataset.w) { const n = parseInt(prompt('Bonus Diamonds to add (use a minus number to remove):')); if (!n) return; const reason = prompt('Verified reason (required):'); if (!reason) return; await api(`/users/${b.dataset.w}/wallet`, 'POST', { bonus: n, reason }); }
         await load($('#q').value);
       }, 'Done'); };
+    },
+    async devices() {
+      body.innerHTML = `<h3>Devices</h3><p class="muted small">Accounts that logged in or signed up from the same device. Devices with the most accounts are shown first. IP addresses are visible to the Super Admin only.</p>
+        <form class="row" id="df"><input id="dq" placeholder="Search device ID, user name or user ID"><button class="btn fit">Search</button></form><div id="dl" class="mt"></div>`;
+      const load = async (q = '') => {
+        const rows = await api('/devices?q=' + encodeURIComponent(q));
+        $('#dl').innerHTML = table([
+          ['Device', (d) => `<b title="${esc(d.device_id)}">#${esc(d.device_id.slice(0, 8))}</b><br><span class="muted small">first ${esc(d.first_seen)}<br>last ${esc(d.last_seen)}</span>`],
+          ['Accounts', (d) => `<b class="${d.accounts > 1 ? 'err' : ''}">${d.accounts}</b><br><span class="muted small">${d.logins} logins</span>`],
+          ['Users on this device', (d) => d.users.map((u) => `${esc(u.display_name)} #${esc(u.tag)} <span class="muted small">(ID ${u.id}${u.is_guest ? ' · guest' : ''}${u.banned ? ' · <span class="err">banned</span>' : ''}${u.deleted ? ' · deleted' : ''})</span>`).join('<br>')]], rows, 'No device data yet.');
+      };
+      $('#df').onsubmit = (e) => { e.preventDefault(); run(() => load($('#dq').value)); }; await load();
     },
     async reports() {
       const rows = await api('/reports');

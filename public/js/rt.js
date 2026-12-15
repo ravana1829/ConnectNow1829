@@ -6,79 +6,157 @@
   const ICE = () => ({ iceServers: S.cfg.iceServers });
   const stopStream = (st) => st && st.getTracks().forEach((t) => t.stop());
 
-  // Small helper that manages one WebRTC connection and the signals that arrive early
-  function makePeer({ stream, sendSignal, onTrack }) {
+  // ---------- camera quality ----------
+  // Ask for HD (720p, 30 fps). If the camera cannot do it, the browser gives the closest it can;
+  // if the request still fails, fall back to the browser's defaults.
+  // hint: 'motion' keeps movement smooth (random video); 'detail' keeps the picture sharp (lives).
+  const HD_VIDEO = { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } };
+  const CLEAR_AUDIO = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+  async function getCamera(hint = 'motion') {
+    let st;
+    try { st = await navigator.mediaDevices.getUserMedia({ video: HD_VIDEO, audio: CLEAR_AUDIO }); }
+    catch (e) { if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) throw e; st = await navigator.mediaDevices.getUserMedia({ video: true, audio: true }); }
+    st.getVideoTracks().forEach((t) => { if ('contentHint' in t) t.contentHint = hint; });
+    return st;
+  }
+
+  // Chrome / Edge start a call at a very low bitrate and climb slowly, so the first seconds look blurry.
+  // These SDP hints make the video start at a good bitrate and never drop below a floor (other browsers ignore them).
+  function boostSdp(sdp, startKbps, minKbps) {
+    const lines = sdp.split('\r\n'); let inVideo = false; const pts = [];
+    for (const l of lines) {
+      if (l.startsWith('m=')) inVideo = l.startsWith('m=video');
+      const m = inVideo && /^a=rtpmap:(\d+) (VP8|VP9|H264|AV1)\//i.exec(l); if (m) pts.push(m[1]);
+    }
+    const extra = `x-google-start-bitrate=${startKbps};x-google-min-bitrate=${minKbps}`;
+    const out = [];
+    for (const l of lines) {
+      const f = /^a=fmtp:(\d+) /.exec(l);
+      if (f && pts.includes(f[1]) && !l.includes('x-google-start-bitrate')) { out.push(l + ';' + extra); pts.splice(pts.indexOf(f[1]), 1); continue; }
+      out.push(l);
+      const r = /^a=rtpmap:(\d+) /.exec(l); // codecs without an fmtp line (often VP8) get one
+      if (r && pts.includes(r[1]) && !lines.some((x) => x.startsWith(`a=fmtp:${r[1]} `))) { out.push(`a=fmtp:${r[1]} ${extra}`); pts.splice(pts.indexOf(r[1]), 1); }
+    }
+    return out.join('\r\n');
+  }
+
+  // Small helper that manages one WebRTC connection and the signals that arrive early.
+  // maxBitrate: the most video data per second this connection may send (higher = sharper).
+  // sharp: on a slow network keep the resolution and lower the frame rate instead (lives), else balance both.
+  function makePeer({ stream, sendSignal, onTrack, maxBitrate = 2500000, sharp = false }) {
     const pc = new RTCPeerConnection(ICE()); const pending = [];
     if (stream) stream.getTracks().forEach((t) => pc.addTrack(t, stream));
     pc.ontrack = (e) => onTrack && onTrack(e.streams[0]);
     pc.onicecandidate = (e) => e.candidate && sendSignal({ candidate: e.candidate });
+    const tune = async () => {
+      for (const sender of pc.getSenders()) {
+        if (!sender.track || sender.track.kind !== 'video') continue;
+        try {
+          const params = sender.getParameters();
+          if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+          params.encodings[0].maxBitrate = maxBitrate; params.encodings[0].maxFramerate = 30; params.encodings[0].scaleResolutionDownBy = 1;
+          params.degradationPreference = sharp ? 'maintain-resolution' : 'balanced';
+          await sender.setParameters(params);
+        } catch { /* older browsers: keep their defaults */ }
+      }
+    };
+    const startKbps = () => Math.round(Math.min(1500, maxBitrate / 1000)), minKbps = 300;
+    const remote = (type, sdp) => pc.setRemoteDescription({ type, sdp: boostSdp(sdp, startKbps(), minKbps) });
     return {
       pc,
-      async offer() { const o = await pc.createOffer(); await pc.setLocalDescription(o); sendSignal({ type: 'offer', sdp: o.sdp }); },
+      async offer() { const o = await pc.createOffer(); await pc.setLocalDescription(o); sendSignal({ type: 'offer', sdp: o.sdp }); tune(); },
       async handle(d) {
-        if (d.type === 'offer') { await pc.setRemoteDescription({ type: 'offer', sdp: d.sdp }); pending.splice(0).forEach((c) => pc.addIceCandidate(c).catch(() => {})); const a = await pc.createAnswer(); await pc.setLocalDescription(a); sendSignal({ type: 'answer', sdp: a.sdp }); }
-        else if (d.type === 'answer') { await pc.setRemoteDescription({ type: 'answer', sdp: d.sdp }); pending.splice(0).forEach((c) => pc.addIceCandidate(c).catch(() => {})); }
+        if (d.type === 'offer') { await remote('offer', d.sdp); pending.splice(0).forEach((c) => pc.addIceCandidate(c).catch(() => {})); const a = await pc.createAnswer(); await pc.setLocalDescription(a); sendSignal({ type: 'answer', sdp: a.sdp }); tune(); }
+        else if (d.type === 'answer') { await remote('answer', d.sdp); pending.splice(0).forEach((c) => pc.addIceCandidate(c).catch(() => {})); }
         else if (d.candidate) { if (pc.remoteDescription) pc.addIceCandidate(d.candidate).catch(() => {}); else pending.push(d.candidate); }
       },
+      setMaxBitrate(b) { if (b !== maxBitrate) { maxBitrate = b; tune(); } },
       close() { try { pc.close(); } catch { /* ignore */ } },
     };
   }
+  // A live host sends one copy per viewer, so share an upload budget: few viewers = sharper video for each.
+  const LIVE_UPLOAD_BUDGET = 8000000;
+  const perViewerBitrate = (n) => Math.max(1000000, Math.min(2500000, Math.floor(LIVE_UPLOAD_BUDGET / Math.max(1, n))));
+  const retuneLive = (peers) => { const b = perViewerBitrate(peers.size); peers.forEach((p) => p.setMaxBitrate(b)); };
 
   // ---------- random text / video chat ----------
+  // One page for the whole flow: it opens straight on the chat (or video) view with a Start button.
+  // Start -> "looking for someone" -> connected -> Next / Stop, all without leaving the page.
   function chatScreen(mode) {
     return async (v) => {
       const isVideo = mode === 'video'; let partner = null, peer = null, media = null, tick = null, active = true;
-      v.innerHTML = `<div class="row"><button class="btn sm sec fit" id="back">← Back</button><b class="grow">${isVideo ? '🎥 Random Video' : '💬 Random Chat'}</b><span class="pill fit" id="fl"></span></div>
-        <div class="mt" id="stage"></div>`;
-      const stage = $('#stage'), fl = $('#fl'); const paint = () => { fl.textContent = '🎁 Free · 💎 ' + S.user.diamonds; }; paint();
+      v.innerHTML = `<div class="rc ${isVideo ? 'rc-video' : 'rc-text'}">
+        ${isVideo
+          ? '<div class="vids rc-vids"><video id="rv" autoplay playsinline></video><video id="lv" class="me" autoplay playsinline muted></video><div class="ov" id="vov" hidden></div><div class="rc-overlay" id="vst"></div><div class="vc-chat" id="vchat" hidden><div class="vc-msgs" id="vmsgs" aria-live="polite"></div><form class="vc-form" id="vf"><input id="vi" maxlength="300" placeholder="Say something…" autocomplete="off"><button class="vc-send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 20.4l17.45-7.48a1 1 0 000-1.84L3.4 3.6a.99.99 0 00-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"/></svg></button></form></div></div>'
+          : '<div class="chatbox wa"><div class="wa-head" id="chead" hidden></div><div class="msgs" id="msgs" aria-live="polite"></div></div><form class="row mt rc-form wa-form" id="mf"><input id="mi" maxlength="500" placeholder="Press Start to chat" autocomplete="off" disabled><button class="wa-send" id="send" aria-label="Send" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 20.4l17.45-7.48a1 1 0 000-1.84L3.4 3.6a.99.99 0 00-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"/></svg></button></form>'}
+        <div class="ctrl rc-ctrl" id="ctrl"></div></div>`;
+      const ctrl = $('#ctrl');
+      const msgs = $('#msgs'), mi = $('#mi'), send = $('#send'), chead = $('#chead');
+      // WhatsApp-style bubble: text plus the time it was sent / received.
+      // media: a photo / video / GIF (Gmail users), shown above the text.
+      const bubble = (text, mine, media) => addMsg(msgs, `${CN.media.html(media, { from: mine ? S.user.id : partner && partner.id, source: 'chat' })}${text ? `<span class="wa-txt">${esc(text)}</span>` : ''}<span class="wa-time">${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>`, mine ? 'me' : 'them');
+      const typing = (on) => { if (isVideo) return; mi.disabled = !on; send.disabled = !on; mi.placeholder = on ? 'Type a message...' : 'Press Start to chat'; if (on) mi.focus(); };
+      // Video chat: live-stream style messages floating over the partner's video (last 6 only).
+      const vmsgs = $('#vmsgs'), vchat = $('#vchat');
+      const vline = (who, text, mine, media) => { const d = document.createElement('div'); d.className = 'vc-msg' + (mine ? ' mine' : ''); d.innerHTML = `<b>${who}</b> ${esc(text || '')}${CN.media.html(media, { from: mine ? S.user.id : partner && partner.id, source: 'chat', small: true })}`; vmsgs.appendChild(d); while (vmsgs.children.length > 6) vmsgs.firstChild.remove(); };
+      const status = (html) => { if (isVideo) { $('#vst').hidden = !html; $('#vst').innerHTML = html || ''; } else if (html) addMsg(msgs, html, 'sys'); };
+
       const idle = (note) => {
-        clearInterval(tick); partner = null;
-        stage.innerHTML = `<div class="card center">${note ? `<p>${esc(note)}</p>` : ''}<p class="muted">${isVideo ? 'You will be connected to a random person on video.' : 'You will be connected to a random person.'}<br>
-          <span class="small">Free connection — no Diamonds needed.${isVideo ? ` Free calls last ${S.cfg.freeVideoSeconds / 60} min.` : ''}</span></p>
-          <button class="btn block" id="go">Start</button><p class="small muted mt">Be respectful. People can Report and Block you.</p></div>`;
+        clearInterval(tick); partner = null; typing(false); if (chead) chead.hidden = true;
+        if (isVideo) { $('#rv').srcObject = null; $('#vov').hidden = true; vchat.hidden = true; vmsgs.innerHTML = ''; }
+        status(`${note ? `<b>${esc(note)}</b><br>` : ''}${isVideo ? `Press <b>Start</b> to meet a random person on video.<br><span class="small">Free · calls last ${S.cfg.freeVideoSeconds / 60} min. Be respectful.</span>` : 'Press <b>Start</b> to meet a random person. Be respectful, people can Report and Block you.'}`);
+        ctrl.innerHTML = '<button class="btn rc-start" id="go">▶ Start</button>';
         $('#go').onclick = (e) => busy(e.target, search);
       };
       async function search() {
         if (isVideo && !media) {
-          try { media = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: true }); }
+          try { media = await getCamera(); $('#lv').srcObject = media; }
           catch { return toast('Camera and microphone permission is needed for video chat.', 'error'); }
         }
         const r = await emit('queue:join', { mode }); if (r.error) return toast(r.error, 'error');
-        stage.innerHTML = `<div class="card center"><p>🔎 Looking for someone...</p><button class="btn sec" id="cancel">Cancel</button></div>`;
+        if (partner) return; // already matched while we were waiting for the reply
+        status('<span class="loader rc-loader"></span> Looking for someone…');
+        ctrl.innerHTML = '<button class="btn sec rc-start" id="cancel">Cancel</button>';
         $('#cancel').onclick = async () => { await emit('queue:leave'); idle(); };
       }
       function connected(m) {
         partner = m.partner; const sec = m.limitSec; let left = sec;
-        stage.innerHTML = `${isVideo ? `<div class="vids"><video id="rv" autoplay playsinline></video><video id="lv" class="me" autoplay playsinline muted></video><div class="ov">${esc(partner.avatar)} ${esc(partner.displayName)} #${esc(partner.tag)} <span class="timer" id="tm"></span></div></div>`
-          : `<div class="card"><div class="row"><span class="av fit">${esc(partner.avatar)}</span><b>${esc(partner.displayName)} <span class="muted small">#${esc(partner.tag)} · Lv ${partner.level}</span></b></div></div>`}
-          ${isVideo ? '' : '<div class="chatbox"><div class="msgs" id="msgs" aria-live="polite"></div></div><form class="row mt" id="mf"><input id="mi" maxlength="500" placeholder="Type a message..." autocomplete="off"><button class="btn fit">Send</button></form>'}
-          <div class="ctrl"><button class="btn" id="next">⏭ Next</button><button class="btn sec" id="stop">Stop</button><button class="btn sec" id="rep">⚑ Report</button><button class="btn danger" id="blk">🚫 Block</button></div>`;
+        ctrl.innerHTML = '<button class="btn" id="next">⏭ Next</button><button class="btn sec" id="stop">Stop</button><button class="btn sec" id="rep">⚑ Report</button><button class="btn danger" id="blk">🚫 Block</button>';
         if (isVideo) {
-          $('#lv').srcObject = media;
-          peer = makePeer({ stream: media, sendSignal: (d) => sock().emit('rtc:signal', { data: d }), onTrack: (s) => { $('#rv').srcObject = s; } });
+          status(''); $('#vov').hidden = false; vchat.hidden = false; vmsgs.innerHTML = ''; $('#vov').innerHTML = `${esc(partner.avatar)} ${esc(partner.displayName)} #${esc(partner.tag)} <span class="timer" id="tm"></span>`;
+          peer = makePeer({ stream: media, sendSignal: (d) => sock().emit('rtc:signal', { data: d }), onTrack: (st) => { $('#rv').srcObject = st; } });
           if (m.initiator) peer.offer().catch(() => toast('Could not start the call', 'error'));
           if (sec) { tick = setInterval(() => { left--; const t = $('#tm'); if (t) t.textContent = `⏱ ${Math.max(0, left)}s free`; }, 1000); }
         } else {
-          addMsg($('#msgs'), 'You are connected. Say hi! 👋', 'sys');
-          $('#mf').onsubmit = async (e) => { e.preventDefault(); const t = $('#mi').value.trim(); if (!t) return; $('#mi').value = ''; addMsg($('#msgs'), esc(t), 'me'); const r = await emit('chat:msg', { text: t }); if (r.error) toast(r.error, 'error'); };
+          chead.hidden = false;
+          chead.innerHTML = `<span class="wa-av">${esc(partner.avatar)}</span><span class="wa-who"><b>${esc(partner.displayName)} <small>#${esc(partner.tag)}</small></b><small><i class="wa-online"></i>online · Lv ${partner.level}</small></span>`;
+          msgs.innerHTML = ''; addMsg(msgs, 'You are now connected. Say hi! 👋', 'sys'); typing(true);
         }
-        $('#next').onclick = () => busy($('#next'), async () => { closePeer(); await emit('chat:next'); await search(); });
-        $('#stop').onclick = async () => { closePeer(); await emit('chat:leave'); idle(); };
+        $('#next').onclick = () => busy($('#next'), async () => { closePeer(); await emit('chat:next'); partner = null; if (!isVideo) msgs.innerHTML = ''; await search(); });
+        $('#stop').onclick = async () => { closePeer(); await emit('chat:leave'); idle('Chat ended.'); };
         $('#rep').onclick = () => busy($('#rep'), async () => { const reason = prompt('What went wrong? (short reason)'); if (!reason) return; const r = await emit('chat:report', { reason }); r.error ? toast(r.error, 'error') : toast('Report sent to our team. Thank you.', 'success'); });
         $('#blk').onclick = () => busy($('#blk'), async () => { if (!confirm('Block this person? You will never be matched again.')) return; closePeer(); await emit('chat:block'); idle('Person blocked.'); });
       }
+      if (isVideo) $('#vf').onsubmit = async (e) => { e.preventDefault(); if (!partner) return; const inp = $('#vi'), t = inp.value.trim(); if (!t) return; inp.value = ''; vline('You:', t, true); const r = await emit('chat:msg', { text: t }); if (r.error) toast(r.error, 'error'); };
+      if (!isVideo) $('#mf').onsubmit = async (e) => { e.preventDefault(); if (!partner) return; const t = mi.value.trim(); if (!t) return; mi.value = ''; bubble(t, true); const r = await emit('chat:msg', { text: t }); if (r.error) toast(r.error, 'error'); };
+      // Gmail users: emoji, GIFs, photos and videos in the chat box.
+      const sendMedia = async ({ media }) => {
+        if (!partner) return toast('Press Start and connect first', 'info');
+        const r = await emit('chat:msg', { media }); if (r.error) return toast(r.error, 'error');
+        if (isVideo) vline('You:', '', true, media); else bubble('', true, media);
+      };
+      if (isVideo) CN.media.attach($('#vf'), $('#vi'), { scope: 'video', send: sendMedia }); else CN.media.attach($('#mf'), mi, { scope: 'chat', send: sendMedia });
       const closePeer = () => { if (peer) { peer.close(); peer = null; } clearInterval(tick); };
       const onMatched = (m) => { if (active) connected(m); };
-      const onMsg = ({ text }) => { const b = $('#msgs'); if (b) addMsg(b, esc(text)); };
+      const onMsg = ({ text, media }) => { if (!partner) return; if (isVideo) vline(`${esc(partner.avatar)} ${esc(partner.displayName)}:`, text, false, media); else bubble(text, false, media); };
       const onSignal = ({ data }) => { if (peer) peer.handle(data).catch(() => {}); };
       const onEnded = ({ reason }) => {
         closePeer(); const msg = { next: 'The other person moved to the next chat.', left: 'The other person left.', partner_left: 'The other person disconnected.', blocked: 'The chat ended.', free_limit: 'Free video time is over.' }[reason] || 'Chat ended.';
         refreshCounters(); idle(msg);
       };
-      const refreshCounters = () => CN.refresh().then(paint).catch(() => {});
+      const refreshCounters = () => CN.refresh().catch(() => {}); // refresh() repaints the Free / 💎 pills in the top bar
       const onErr = ({ error }) => { toast(error, 'error'); idle(error); };
       sock().on('chat:matched', onMatched); sock().on('chat:msg', onMsg); sock().on('rtc:signal', onSignal); sock().on('chat:ended', onEnded); sock().on('chat:error', onErr); sock().on('wallet:changed', refreshCounters);
-      $('#back').onclick = () => go('home');
       idle();
       return async () => { active = false; closePeer(); stopStream(media); sock().off('chat:matched', onMatched); sock().off('chat:msg', onMsg); sock().off('rtc:signal', onSignal); sock().off('chat:ended', onEnded); sock().off('chat:error', onErr); sock().off('wallet:changed', refreshCounters); await emit('chat:leave'); };
     };
@@ -86,76 +164,401 @@
   screens.text = chatScreen('text'); screens.video = chatScreen('video');
 
   // ---------- community group chat ----------
-  screens.group = async (v) => {
-    const r = await emit('group:join', {}); if (r.error) { v.innerHTML = `<div class="card"><p class="err">${esc(r.error)}</p><button class="btn" data-go="home">Back</button></div>`; return; }
-    v.innerHTML = `<div class="row"><button class="btn sm sec fit" id="back">← Back</button><b class="grow">👥 ConnectNow Community</b><span class="pill fit" id="cnt">${r.count} online</span></div>
-      <div class="chatbox mt"><div class="msgs" id="msgs" aria-live="polite"></div></div><form class="row mt" id="mf"><input id="mi" maxlength="400" placeholder="Message everyone..." autocomplete="off"><button class="btn fit">Send</button></form>`;
-    const box = $('#msgs');
-    const draw = (m) => { const mine = m.user.id === S.user.id; addMsg(box, `${mine ? '' : `<span class="who">${esc(m.user.avatar)} ${esc(m.user.displayName)} #${esc(m.user.tag)} <button class="x" data-rep="${m.user.id}" title="Report">⚑</button><button class="x" data-blk="${m.user.id}" title="Block">🚫</button></span>`}${esc(m.text)}`, mine ? 'me' : ''); };
-    r.history.forEach(draw);
-    const onMsg = (m) => { if (m.user.id !== S.user.id) draw(m); }, onCnt = ({ count }) => { const c = $('#cnt'); if (c) c.textContent = count + ' online'; };
-    sock().on('group:msg', onMsg); sock().on('group:count', onCnt);
-    $('#mf').onsubmit = async (e) => { e.preventDefault(); const t = $('#mi').value.trim(); if (!t) return; $('#mi').value = ''; draw({ user: S.user, text: t }); const x = await emit('group:msg', { text: t }); if (x.error) toast(x.error, 'error'); };
-    box.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; busy(b, async () => {
-      if (b.dataset.rep) { const reason = prompt('Why are you reporting this person?'); if (reason) { await api('/report', { method: 'POST', body: { targetId: +b.dataset.rep, source: 'group', reason } }); toast('Report sent. Thank you.', 'success'); } }
-      if (b.dataset.blk && confirm('Block this person? You will not see their messages.')) { await api('/blocks', { method: 'POST', body: { userId: +b.dataset.blk } }); toast('Blocked', 'success'); }
-    }); };
-    $('#back').onclick = () => go('home');
-    return async () => { sock().off('group:msg', onMsg); sock().off('group:count', onCnt); await emit('group:leave'); };
+  // Left: WhatsApp-style group chat (with any lives I watch / my own live above it).
+  // Right (a dropdown on mobile): online count, People | Friends, gender filter + search, me, then everyone else
+  // (people who are live first, A–Z, then the rest A–Z). Group lives stay inside the community.
+  const CAM_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="3"/><path d="M16 10.5l6-3.5v10l-6-3.5z"/></svg>';
+  const FILTER_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5z"/></svg>';
+  const SEND_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 20.4l17.45-7.48a1 1 0 000-1.84L3.4 3.6a.99.99 0 00-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"/></svg>';
+  // Server times are ISO ("...Z") or SQLite UTC ("YYYY-MM-DD HH:MM:SS").
+  const clock = (t) => {
+    const d = t ? new Date(/Z$|[+-]\d\d:?\d\d$/.test(t) ? t : String(t).replace(' ', 'T') + 'Z') : new Date(); if (isNaN(d)) return '';
+    const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${time}`; // older days (admin history) show the date too
   };
 
-  const unliveUi = [];
-  // ---------- public live ----------
-  screens.lives = async (v) => {
-    const draw = async () => {
-      const list = await api('/lives');
-      v.innerHTML = `<h2>🔴 Public Live</h2><button class="btn block" id="gl">Go Live</button><p class="small muted">Up to ${8} viewers can watch you. Keep it friendly — admins can stop any live.</p>
-        <div class="card list">${list.length ? list.map((l) => `<div class="item"><span class="av fit">${esc(l.host.avatar)}</span><div class="grow"><b>${esc(l.title)}</b><br><span class="small muted">${esc(l.host.displayName)} · 👁 ${l.viewers}</span></div><button class="btn sm fit" data-w="${l.id}">Watch</button></div>`).join('') : '<p class="muted center">Nobody is live right now.</p>'}</div>`;
-      $('#gl').onclick = () => go('live-host');
-      $$('[data-w]', v).forEach((b) => b.onclick = () => go('live-watch', { id: +b.dataset.w }));
+  const GROUPS_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.2"/><path d="M6.5 20a5.5 5.5 0 0111 0"/><circle cx="4.8" cy="10.5" r="2.2"/><circle cx="19.2" cy="10.5" r="2.2"/><path d="M1 19a4 4 0 014.2-3.8M23 19a4 4 0 00-4.2-3.8"/></svg>';
+  const inviteUrl = (slug) => location.origin + '/app.html?g=' + encodeURIComponent(slug);
+  async function copyLink(slug) {
+    const url = inviteUrl(slug);
+    try { await navigator.clipboard.writeText(url); toast('Invite link copied', 'success'); } catch { prompt('Copy this invite link:', url); }
+  }
+  // Join the wanted group; if that fails, fall back to the Public Group so the page always opens.
+  async function joinGroup(params = {}) {
+    let gid = +params.gid || 0, password = params.password;
+    if (params.slug) { try { gid = (await api('/groups/link/' + encodeURIComponent(params.slug))).group.id; } catch (e) { toast(e.message, 'error'); gid = 0; } }
+    for (let tries = 0; tries < 4; tries++) {
+      const r = await emit('group:join', { gid, password }); if (!r.error) return r;
+      if (r.needPassword && gid) { password = prompt((password ? r.error + '. ' : '') + 'This is a private group. Enter its password:'); if (password) continue; }
+      else toast(r.error, 'error');
+      if (!gid) return r;
+      gid = 0; password = undefined;
+    }
+    return emit('group:join', { gid: 0 });
+  }
+
+  screens.group = async (v, params) => {
+    // Coming back from a profile page returns to the same group.
+    if (!params && S.backGroup && S.prevScreen === 'user') params = { gid: S.backGroup }; S.backGroup = null;
+    const r = await joinGroup(params || {}); if (r.error) { v.innerHTML = `<div class="card"><p class="err">${esc(r.error)}</p><button class="btn" data-go="home">Back</button></div>`; return; }
+    let cur = r.group;   // the group I am in: { id, slug, name, avatar, private, mine, main }
+    let members = r.members || [], count = r.count, tab = 'people', q = '', gender = 'all', friendIds = new Set();
+    let mine = null;      // my group live: { stream, cam, peers: Map(viewerId -> peer) }
+    let watching = null;  // the live I am watching: { hostId, host, peer }
+    const me = S.user;
+
+    const groupsBtn = (cls) => `<button type="button" class="gp-btn ${cls}" data-gtoggle aria-haspopup="true" aria-expanded="false">${GROUPS_SVG}<span>Groups</span><i class="cm-caret">▾</i></button>`;
+    v.innerHTML = `<div class="cm">
+      <div class="gp-drop" id="gdrop" hidden>
+        <div class="gp-tools"><input type="search" id="gq" placeholder="Search groups" autocomplete="off" aria-label="Search groups">
+          <div class="cm-fwrap"><button type="button" class="cm-filter" id="gff" aria-label="Filter groups" aria-expanded="false">${FILTER_SVG}</button>
+            <div class="cm-fmenu" id="gffm" hidden>${[['all', 'All groups'], ['public', '🌐 Public'], ['private', '🔒 Private']].map(([k, n]) => `<button type="button" data-gfil="${k}" class="${k === 'all' ? 'on' : ''}">${n}</button>`).join('')}</div></div>
+          <button type="button" class="gp-add" id="gadd" aria-label="Create a new group" title="Create a new group">+</button></div>
+        <div id="gform" hidden></div>
+        <div class="gp-list" id="glist"><p class="cm-empty">Loading groups…</p></div>
+      </div>
+      <div class="cm-main">
+        <div class="cm-bar">${groupsBtn('gp-mob')}<button class="cm-toggle" id="ptog" aria-expanded="false" aria-controls="panel" aria-label="People in the community" title="People"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="3.5"/><path d="M1.5 20a6.5 6.5 0 0113 0"/><path d="M16.5 7h6M16.5 11.5h6M17.5 16h5"/></svg></button></div>
+        <div class="cm-stage" id="stage" hidden>
+          <div class="cm-tile" id="wtile" hidden><video id="wv" autoplay playsinline></video><div class="cm-off" id="woff" hidden>📷 Camera off</div><div class="cm-tag" id="wtag"></div><button class="cm-x" id="wx" aria-label="Stop watching">✕</button></div>
+          <div class="cm-tile cm-mine" id="mtile" hidden><video id="mv" autoplay playsinline muted></video><div class="cm-off" id="moff" hidden>📷 Camera off</div><div class="cm-tag">🔴 You · <span id="mviews">👁 0</span></div><button class="cm-x cm-end" id="mx">End live</button></div>
+        </div>
+        <div class="chatbox wa cm-chat"><div class="wa-head gp-head" id="ghead"></div><div class="msgs" id="msgs" aria-live="polite"></div></div>
+        <form class="row wa-form cm-form" id="mf"><input id="mi" maxlength="400" placeholder="Message ${esc(cur.name)}..." autocomplete="off"><button class="wa-send" aria-label="Send">${SEND_SVG}</button></form>
+      </div>
+      <aside class="cm-panel" id="panel" aria-label="People in the community">
+        <div class="cm-count"><i class="wa-online"></i><b id="cnt">${count}</b> online now</div>
+        <div class="cm-tabs" role="tablist"><button role="tab" data-tab="people" class="on" aria-selected="true">People</button><button role="tab" data-tab="friends" aria-selected="false">Friends</button></div>
+        <div class="cm-search"><input type="search" id="q" placeholder="Search username" autocomplete="off" aria-label="Search username"><div class="cm-fwrap"><button type="button" class="cm-filter" id="gf" aria-label="Filter by gender" aria-expanded="false">${FILTER_SVG}</button>
+          <div class="cm-fmenu" id="gfm" hidden>${[['all', 'Everyone'], ['male', 'Male'], ['female', 'Female'], ['other', 'Other']].map(([k, n]) => `<button type="button" data-gender="${k}" class="${k === 'all' ? 'on' : ''}">${n}</button>`).join('')}</div></div></div>
+        <div class="cm-list" id="list"></div>
+      </aside></div>`;
+
+    // ----- chat -----
+    const box = $('#msgs');
+    const bubbleHtml = (m, isMe) => `${isMe ? '' : `<button class="wa-name" data-u="${m.user.id}">${esc(m.user.avatar)} ${esc(m.user.displayName)}</button>`}${CN.media.html(m.media, { from: m.user.id, source: 'group' })}${m.text ? `<span class="wa-txt">${esc(m.text)}</span>` : ''}<span class="wa-time">${clock(m.t)}</span>`;
+    let lastId = r.latestId || 0; // newest message id seen, to fetch what was missed after a network drop
+    const draw = (m) => { const isMe = m.user.id === me.id; if (m.id > lastId) lastId = m.id; addMsg(box, bubbleHtml(m, isMe), isMe ? 'me' : 'them'); };
+    // Normal users: only the last 15 minutes before joining. Admins: everything, with "Load older messages".
+    const note = (html) => { const d = document.createElement('div'); d.className = 'msg sys'; d.innerHTML = html; return d; };
+    let oldestId = r.history.length ? r.history[0].id : 0;
+    box.appendChild(note(r.staff ? '🛡 Admin view · full chat history' : `Showing messages from the last ${r.historyMinutes || 15} minutes`));
+    r.history.forEach(draw);
+    if (!r.history.length) addMsg(box, `Say hi to everyone in ${esc(cur.name)} 👋`, 'sys');
+    function olderButton() {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'gp-older'; b.textContent = 'Load older messages';
+      box.insertBefore(b, box.firstChild.nextSibling); // under the "Admin view" note
+      b.onclick = () => busy(b, async () => {
+        const x = await emit('group:history', { beforeId: oldestId }); if (x.error) return toast(x.error, 'error');
+        const keep = box.scrollHeight - box.scrollTop; // stay at the same place after adding above
+        const frag = document.createDocumentFragment();
+        x.history.forEach((m) => { const isMe = m.user.id === me.id; const d = document.createElement('div'); d.className = 'msg ' + (isMe ? 'me' : 'them'); d.innerHTML = bubbleHtml(m, isMe); frag.appendChild(d); });
+        if (x.history.length) oldestId = x.history[0].id;
+        b.after(frag); box.scrollTop = box.scrollHeight - keep;
+        if (!x.hasMore) b.remove();
+      });
+    }
+    if (r.staff && r.hasMore) olderButton();
+    box.scrollTop = box.scrollHeight;
+    $('#mf').onsubmit = async (e) => { e.preventDefault(); const t = $('#mi').value.trim(); if (!t) return; $('#mi').value = ''; draw({ user: me, text: t }); const x = await emit('group:msg', { text: t }); if (x.error) toast(x.error, 'error'); else if (x.id > lastId) lastId = x.id; };
+    CN.media.attach($('#mf'), $('#mi'), { scope: 'group', send: async ({ media }) => {
+      const x = await emit('group:msg', { media }); if (x.error) return toast(x.error, 'error');
+      draw({ id: x.id, user: me, media, t: new Date().toISOString() });
+    } });
+
+    // Opening a profile leaves the community, which ends my live: ask first.
+    const openProfile = (id) => { if (mine && !confirm('Opening a profile ends your live. Continue?')) return; S.backGroup = cur.id; go('user', { id }); };
+    box.onclick = (e) => { const b = e.target.closest('[data-u]'); if (b) openProfile(+b.dataset.u); };
+
+    // ----- people panel -----
+    const camBtn = (attrs, on, label) => `<button class="cm-cam ${on ? 'on' : 'off'}" ${attrs} aria-label="${label}" title="${label}">${CAM_SVG}</button>`;
+    const userRow = (m, extra) => `<div class="cm-u${extra || ''}"><button class="cm-who" data-u="${m.id}"><span class="cm-av">${esc(m.avatar)}</span><span class="cm-nm"><b>${esc(m.displayName)}${extra ? ' <em>(You)</em>' : ''}</b><small>#${esc(m.tag)} · ★ Lv ${m.level}</small></span></button>`;
+    function drawList() {
+      $('#cnt').textContent = count;
+      const needle = q.toLowerCase();
+      const others = members.filter((m) => m.id !== me.id)
+        .filter((m) => tab === 'people' || friendIds.has(m.id))
+        .filter((m) => gender === 'all' || m.gender === gender)
+        .filter((m) => !needle || m.displayName.toLowerCase().includes(needle) || String(m.tag).toLowerCase().includes(needle))
+        .sort((a, b) => (b.live - a.live) || a.displayName.localeCompare(b.displayName, undefined, { sensitivity: 'base' }));
+      const meLabel = !mine ? 'Go live in the community' : mine.cam ? 'Turn camera off' : 'Turn camera on';
+      $('#list').innerHTML = userRow(me, ' cm-me') + camBtn('id="mycam"', mine && mine.cam, meLabel) + '</div>' +
+        (others.length ? others.map((m) => userRow(m) + (m.live ? camBtn(`data-w="${m.id}"`, m.cam, `Watch ${esc(m.displayName)}'s live`) : '') + (cur.mine && !cur.main ? `<button class="cm-kick" data-kick="${m.id}" aria-label="Remove ${esc(m.displayName)} from this group" title="Remove from group">✕</button>` : '') + '</div>').join('')
+          : `<p class="cm-empty">${tab === 'friends' ? 'None of your friends are here right now.' : needle || gender !== 'all' ? 'No one matches.' : 'Nobody else is here yet.'}</p>`);
+    }
+    $('#list').onclick = (e) => {
+      const w = e.target.closest('[data-w]'); if (w) return busy(w, () => watch(+w.dataset.w));
+      const k = e.target.closest('[data-kick]');
+      if (k) { const m = members.find((x) => x.id === +k.dataset.kick); if (m && confirm(`Remove ${m.displayName} from ${cur.name}? They cannot join this group again.`)) busy(k, async () => { const x = await emit('group:kick', { userId: m.id }); x.error ? toast(x.error, 'error') : toast('Removed', 'success'); }); return; }
+      if (e.target.closest('#mycam')) return busy($('#mycam'), toggleMyCam);
+      const u = e.target.closest('[data-u]'); if (u) openProfile(+u.dataset.u);
     };
-    await draw(); const on = () => draw().catch(() => {}); sock().on('live:list-changed', on);
-    return () => sock().off('live:list-changed', on);
+    $$('[data-tab]', v).forEach((b) => b.onclick = () => { tab = b.dataset.tab; $$('[data-tab]', v).forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', x === b); }); drawList(); });
+    $('#q').oninput = (e) => { q = e.target.value.trim(); drawList(); };
+    const gfm = $('#gfm');
+    $('#gf').onclick = () => { gfm.hidden = !gfm.hidden; $('#gf').setAttribute('aria-expanded', !gfm.hidden); };
+    gfm.onclick = (e) => { const b = e.target.closest('[data-gender]'); if (!b) return; gender = b.dataset.gender; $$('[data-gender]', gfm).forEach((x) => x.classList.toggle('on', x === b)); $('#gf').classList.toggle('active', gender !== 'all'); gfm.hidden = true; drawList(); };
+    $('#ptog').onclick = () => { const open = $('#panel').classList.toggle('open'); $('#ptog').classList.toggle('open', open); $('#ptog').setAttribute('aria-expanded', open); };
+    const loadFriends = async () => { try { const f = await api('/friends'); friendIds = new Set(f.friends.map((u) => u.id)); drawList(); } catch { /* list still works */ } };
+
+    // ----- current group header -----
+    function drawHead() {
+      $('#ghead').innerHTML = `<span class="wa-av">${esc(cur.avatar)}</span><span class="wa-who"><b>${esc(cur.name)}${cur.private ? ' 🔒' : ''}</b><small>${cur.main ? 'Everyone starts here' : cur.private ? 'Private group' : 'Public group'}${cur.mine ? ' · you own it' : ''}</small></span>
+        <span class="gp-hbtns">${cur.slug ? `<button type="button" class="gp-hbtn" data-copy="${esc(cur.slug)}" aria-label="Copy invite link" title="Copy invite link">🔗</button>` : ''}${cur.mine ? '<button type="button" class="gp-hbtn" data-editcur aria-label="Edit group" title="Edit group">⚙</button>' : ''}</span>`;
+      $('#mi').placeholder = `Message ${cur.name}...`;
+    }
+    $('#ghead').onclick = async (e) => {
+      const c = e.target.closest('[data-copy]'); if (c) return copyLink(c.dataset.copy);
+      if (e.target.closest('[data-editcur]')) { await openDrop(); const g = groupsData && groupsData.groups.find((x) => x.id === cur.id); if (g) showForm(g); }
+    };
+
+    // ----- groups dropdown: search, Public / Private filter, create, list -----
+    let groupsData = null, gfil = 'all', gq = '';
+    const drop = $('#gdrop');
+    const setToggles = (open) => $$('[data-gtoggle]').forEach((b) => { b.classList.toggle('open', open); b.setAttribute('aria-expanded', open); });
+    async function openDrop() { drop.hidden = false; setToggles(true); await loadGroups(); }
+    const closeDrop = () => { drop.hidden = true; setToggles(false); $('#gform').hidden = true; $('#gffm').hidden = true; };
+    async function loadGroups() { try { groupsData = await api('/groups'); drawGroups(); } catch (e) { $('#glist').innerHTML = `<p class="cm-empty">${esc(e.message)}</p>`; } }
+    function drawGroups() {
+      if (!groupsData) return; const needle = gq.toLowerCase();
+      const list = groupsData.groups.filter((g) => gfil === 'all' || (gfil === 'private') === g.private).filter((g) => !needle || g.name.toLowerCase().includes(needle));
+      $('#glist').innerHTML = list.length ? list.map((g) => `<div class="gp-row${g.id === cur.id ? ' on' : ''}"><button type="button" class="gp-open" data-g="${g.id}"><span class="gp-av">${esc(g.avatar)}</span>
+        <span class="gp-nm"><b>${esc(g.name)}${g.private ? ' 🔒' : ''}</b><small>👥 ${g.count} inside${g.main ? ' · everyone starts here' : ''}</small></span>${g.id === cur.id ? '<em class="gp-here">You are here</em>' : ''}</button>
+        ${g.mine ? `<button type="button" class="gp-edit" data-edit="${g.id}" aria-label="Edit ${esc(g.name)}" title="Edit group">⚙</button>` : ''}</div>`).join('')
+        : '<p class="cm-empty">No groups found.</p>';
+    }
+    function showForm(g) { // g: a group I own (edit) or null (create)
+      if (!g && groupsData && !groupsData.canCreate) return toast('You can create up to 3 groups. Delete one to make another.', 'error');
+      const avatars = (groupsData && groupsData.avatars) || ['💬']; let av = g ? g.avatar : avatars[1] || avatars[0], priv = g ? g.private : false;
+      const box2 = $('#gform'); box2.hidden = false;
+      box2.innerHTML = `<form class="gp-form" id="gpf" novalidate><div class="gp-fhead"><b>${g ? 'Edit group' : 'Create a new group'}</b><button type="button" class="gp-close" data-fclose aria-label="Close">✕</button></div>
+        <label>Avatar</label><div class="gp-avs">${avatars.map((a) => `<button type="button" data-av="${a}" class="${a === av ? 'on' : ''}" aria-label="Avatar ${a}">${a}</button>`).join('')}</div>
+        <label for="gpn">Group name</label><input id="gpn" maxlength="30" value="${g ? esc(g.name) : ''}" placeholder="e.g. Tamil friends" autocomplete="off">
+        <label>Who can join?</label><div class="cm-tabs"><button type="button" data-type="0">🌐 Public</button><button type="button" data-type="1">🔒 Private</button></div>
+        <div id="gpw"><label for="gpp">Password</label><input id="gpp" type="password" maxlength="30" autocomplete="new-password" placeholder="${g && g.private ? 'Leave empty to keep the current password' : '4–30 characters'}"></div>
+        <p class="err" id="gperr"></p><button class="btn block" id="gpsave">${g ? 'Save changes' : 'Create group'}</button>
+        ${g ? `<div class="gp-frow"><button type="button" class="btn sec" data-copy="${esc(g.slug)}">🔗 Copy link</button><button type="button" class="btn danger" data-del="${g.id}">Delete group</button></div>` : ''}</form>`;
+      const setType = () => { $$('[data-type]', box2).forEach((b) => b.classList.toggle('on', (b.dataset.type === '1') === priv)); $('#gpw').hidden = !priv; };
+      setType(); $('#gpn').focus();
+      box2.onclick = (e) => {
+        const a = e.target.closest('[data-av]'); if (a) { av = a.dataset.av; $$('[data-av]', box2).forEach((x) => x.classList.toggle('on', x === a)); return; }
+        const t = e.target.closest('[data-type]'); if (t) { priv = t.dataset.type === '1'; setType(); return; }
+        if (e.target.closest('[data-fclose]')) { box2.hidden = true; return; }
+        const c = e.target.closest('[data-copy]'); if (c) return copyLink(c.dataset.copy);
+        const o = e.target.closest('[data-open]'); if (o) return switchTo(+o.dataset.open, true);
+        const d = e.target.closest('[data-del]'); if (d) {
+          if (!confirm(`Delete ${g.name}? Its messages are removed and everyone inside goes back to the Public Group.`)) return;
+          busy(d, async () => { await api('/groups/' + g.id, { method: 'DELETE' }); toast('Group deleted', 'success'); box2.hidden = true; if (cur.id !== g.id) await loadGroups(); });
+        }
+      };
+      $('#gpf').onsubmit = (e) => { e.preventDefault(); busy($('#gpsave'), async () => {
+        const body = { name: $('#gpn').value, avatar: av, isPrivate: priv, password: priv ? $('#gpp').value : '' };
+        try {
+          if (g) { const x = await api('/groups/' + g.id, { method: 'PUT', body }); toast('Group saved', 'success'); box2.hidden = true; if (cur.id === g.id) { cur = { ...cur, ...x.group }; drawHead(); } await loadGroups(); }
+          else { const x = await api('/groups', { method: 'POST', body }); showLink(x.group); loadGroups(); }
+        } catch (err) { $('#gperr').textContent = err.message; }
+      }); };
+    }
+    function showLink(g) { // after creating: the invite link to copy and share
+      const box2 = $('#gform'); box2.hidden = false;
+      box2.innerHTML = `<div class="gp-form"><div class="gp-fhead"><b>✅ ${esc(g.name)} is ready!</b><button type="button" class="gp-close" data-fclose aria-label="Close">✕</button></div>
+        <p class="small muted">Copy this link and send it to people you want to invite${g.private ? ' (they also need the password)' : ''}.</p>
+        <div class="gp-linkrow"><input readonly value="${esc(inviteUrl(g.slug))}" aria-label="Invite link" onclick="this.select()"><button type="button" class="btn sm" data-copy="${esc(g.slug)}">Copy</button></div>
+        <button type="button" class="btn block" data-open="${g.id}">Open ${esc(g.name)}</button></div>`;
+    }
+    function switchTo(gid, owner) {
+      if (gid === cur.id) return closeDrop();
+      const g = groupsData && groupsData.groups.find((x) => x.id === gid);
+      let password;
+      if (g && g.private && !g.mine && !owner && !['admin', 'superadmin'].includes(me.role)) { /* staff enter without the password */ password = prompt(`"${g.name}" is private. Enter its password:`); if (!password) return; }
+      if (mine && !confirm('Moving to another group ends your live. Continue?')) return;
+      go('group', { gid, password });
+    }
+    $('#glist').onclick = (e) => {
+      const ed = e.target.closest('[data-edit]'); if (ed) { const g = groupsData.groups.find((x) => x.id === +ed.dataset.edit); if (g) showForm(g); return; }
+      const o = e.target.closest('[data-g]'); if (o) switchTo(+o.dataset.g);
+    };
+    $('#gq').oninput = (e) => { gq = e.target.value.trim(); drawGroups(); };
+    $('#gff').onclick = () => { const m = $('#gffm'); m.hidden = !m.hidden; $('#gff').setAttribute('aria-expanded', !m.hidden); };
+    $('#gffm').onclick = (e) => { const b = e.target.closest('[data-gfil]'); if (!b) return; gfil = b.dataset.gfil; $$('[data-gfil]').forEach((x) => x.classList.toggle('on', x === b)); $('#gff').classList.toggle('active', gfil !== 'all'); $('#gffm').hidden = true; drawGroups(); };
+    $('#gadd').onclick = () => showForm(null);
+    // The Groups button sits in the top bar on laptops (outside this page), so listen on the document.
+    const onDocClick = (e) => {
+      if (e.target.closest('[data-gtoggle]')) { drop.hidden ? openDrop() : closeDrop(); return; }
+      if (!drop.hidden && !e.target.closest('#gdrop') && document.contains(e.target)) closeDrop();
+    };
+    document.addEventListener('click', onDocClick);
+    const topBar = document.querySelector('.top'); if (topBar) topBar.insertAdjacentHTML('afterbegin', groupsBtn('gp-top'));
+    drawHead();
+
+    // ----- lives (video area above the chat) -----
+    const stageUpdate = () => { $('#stage').hidden = !mine && !watching; $('#wtile').hidden = !watching; $('#mtile').hidden = !mine; if (mine) $('#mviews').textContent = '👁 ' + mine.peers.size; };
+    async function toggleMyCam() {
+      if (!mine) {
+        let stream; try { stream = await getCamera('detail'); } catch { return toast('Camera and microphone permission is needed to go live.', 'error'); }
+        const x = await emit('group:live-start'); if (x.error) { stopStream(stream); return toast(x.error, 'error'); }
+        mine = { stream, cam: true, peers: new Map() }; $('#mv').srcObject = stream; $('#moff').hidden = true;
+        toast('You are live in the community', 'success');
+      } else {
+        mine.cam = !mine.cam; mine.stream.getVideoTracks().forEach((t) => { t.enabled = mine.cam; });
+        $('#moff').hidden = mine.cam; await emit('group:cam', { on: mine.cam });
+      }
+      stageUpdate(); drawList();
+    }
+    async function endMyLive() {
+      if (!mine) return; const m = mine; mine = null;
+      m.peers.forEach((p) => p.close()); stopStream(m.stream); $('#mv').srcObject = null;
+      await emit('group:live-stop'); stageUpdate(); drawList();
+    }
+    $('#mx').onclick = () => endMyLive();
+    const closeWatch = () => { if (!watching) return; if (watching.peer) watching.peer.close(); watching = null; $('#wv').srcObject = null; stageUpdate(); };
+    async function watch(hostId) {
+      if (watching && watching.hostId === hostId) return $('#wtile').scrollIntoView({ block: 'nearest' });
+      closeWatch();
+      const x = await emit('group:watch', { hostId }); if (x.error) return toast(x.error, 'error');
+      watching = { hostId, host: x.host, peer: null };
+      $('#wtag').innerHTML = `🔴 ${esc(x.host.avatar)} ${esc(x.host.displayName)}`; $('#woff').hidden = x.cam;
+      stageUpdate(); $('#panel').classList.remove('open'); $('#ptog').classList.remove('open');
+    }
+    $('#wx').onclick = async () => { closeWatch(); await emit('group:unwatch'); };
+
+    // ----- socket events -----
+    const onMsg = (m) => { if (m.user.id !== me.id) draw(m); };
+    const onMembers = (d) => { members = d.members; count = d.count; drawList(); };
+    const onViewer = ({ viewerId }) => { if (!mine) return; const p = makePeer({ stream: mine.stream, sharp: true, maxBitrate: perViewerBitrate(mine.peers.size + 1), sendSignal: (d) => sock().emit('group:signal', { to: viewerId, data: d }) }); mine.peers.set(viewerId, p); p.offer().catch(() => {}); retuneLive(mine.peers); stageUpdate(); };
+    const onViewerLeft = ({ viewerId }) => { if (!mine) return; const p = mine.peers.get(viewerId); if (p) { p.close(); mine.peers.delete(viewerId); retuneLive(mine.peers); } stageUpdate(); };
+    const onSignal = ({ from, data }) => {
+      if (mine && mine.peers.has(from)) return mine.peers.get(from).handle(data).catch(() => {});
+      if (watching && watching.hostId === from) {
+        if (!watching.peer) watching.peer = makePeer({ sendSignal: (d) => sock().emit('group:signal', { to: from, data: d }), onTrack: (st) => { $('#wv').srcObject = st; } });
+        watching.peer.handle(data).catch(() => {});
+      }
+    };
+    const onCam = ({ hostId, on }) => { if (watching && watching.hostId === hostId) $('#woff').hidden = on; };
+    const onLiveEnded = ({ hostId }) => { if (watching && watching.hostId === hostId) { closeWatch(); toast('That live has ended', 'info'); } };
+    const onFriends = () => loadFriends();
+    // Back online after a short drop: rejoin the same group quietly and add the messages that came meanwhile.
+    const onReconnect = async () => {
+      if (mine) { mine.peers.forEach((p) => p.close()); stopStream(mine.stream); mine = null; $('#mv').srcObject = null; toast('Connection dropped, your live ended', 'info'); }
+      closeWatch(); stageUpdate();
+      const x = await emit('group:join', { gid: cur.id, sinceId: lastId });
+      if (x.error || !x.resumed) return go('group', x.error ? { gid: 0 } : { gid: cur.id });
+      members = x.members; count = x.count; drawList();
+      x.history.forEach((m) => { if (m.user.id === me.id) { if (m.id > lastId) lastId = m.id; } else draw(m); });
+    };
+    const onKicked = ({ groupId, reason }) => { if (groupId !== cur.id) return; toast(reason || 'You left the group', 'info'); go('group', { gid: 0 }); };
+    const onInfo = ({ group }) => { if (group && group.id === cur.id) { cur = group; drawHead(); if (groupsData) loadGroups(); } };
+    const events = { 'group:msg': onMsg, 'group:members': onMembers, 'group:viewer': onViewer, 'group:viewer-left': onViewerLeft, 'group:signal': onSignal, 'group:cam': onCam, 'group:live-ended': onLiveEnded, 'friends:changed': onFriends, 'group:kicked': onKicked, 'group:info': onInfo, connect: onReconnect };
+    Object.entries(events).forEach(([ev, fn]) => sock().on(ev, fn));
+    drawList(); loadFriends();
+
+    return async () => {
+      Object.entries(events).forEach(([ev, fn]) => sock().off(ev, fn));
+      document.removeEventListener('click', onDocClick); $$('.gp-top').forEach((b) => b.remove());
+      if (mine) { mine.peers.forEach((p) => p.close()); stopStream(mine.stream); mine = null; }
+      if (watching && watching.peer) watching.peer.close();
+      await emit('group:leave');
+    };
   };
-  screens['live-host'] = async (v) => {
-    let stream, peers = new Map();
-    try { stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true }); } catch { v.innerHTML = '<div class="card"><p class="err">Camera and microphone permission is needed to go live.</p><button class="btn" data-go="lives">Back</button></div>'; return; }
-    v.innerHTML = `<div class="card"><label for="lt">Live title</label><input id="lt" maxlength="60" placeholder="e.g. Let's talk music"><button class="btn block mt" id="st">Start Live</button></div><div id="stage" hidden></div>`;
-    let liveId = null; const onViewer = ({ viewerId }) => { const p = makePeer({ stream, sendSignal: (d) => sock().emit('live:signal', { to: viewerId, data: d }) }); peers.set(viewerId, p); p.offer().catch(() => {}); };
-    const onSignal = ({ from, data }) => { const p = peers.get(from); if (p) p.handle(data).catch(() => {}); };
-    const onLeft = ({ viewerId }) => { const p = peers.get(viewerId); if (p) { p.close(); peers.delete(viewerId); } };
-    const onEnded = ({ reason }) => { toast(reason, 'info'); go('lives'); };
-    sock().on('live:viewer', onViewer); sock().on('live:signal', onSignal); sock().on('live:viewer-left', onLeft); sock().on('live:ended', onEnded);
-    $('#st').onclick = (e) => busy(e.target, async () => {
-      const r = await emit('live:start', { title: $('#lt').value }); if (r.error) return toast(r.error, 'error'); liveId = r.liveId;
-      v.innerHTML = `<div class="vids"><video id="lv" autoplay playsinline muted style="transform:scaleX(-1)"></video><div class="ov">🔴 LIVE <span id="vc">👁 0</span></div></div><div class="chatbox" style="height:260px"><div class="msgs" id="msgs"></div></div><div class="ctrl"><button class="btn danger" id="end">End Live</button></div>`;
-      $('#lv').srcObject = stream; liveUi($('#msgs'), $('#vc'));
-      $('#end').onclick = () => go('lives');
-    });
-    return async () => { sock().off('live:viewer', onViewer); sock().off('live:signal', onSignal); sock().off('live:viewer-left', onLeft); sock().off('live:ended', onEnded); peers.forEach((p) => p.close()); unliveUi.splice(0).forEach((f) => f()); stopStream(stream); await emit('live:end'); };
-  };
-  
-  function liveUi(box, countEl) { // comments, gifts and viewer count shared by host and viewer
-    const onC = (m) => addMsg(box, `<span class="who">${esc(m.user.avatar)} ${esc(m.user.displayName)}</span>${esc(m.text)}`);
-    const onG = (g) => addMsg(box, `🎁 <b>${esc(g.user.displayName)}</b> sent a ${esc(g.gift)} (${g.price}💎)`, 'sys');
+
+  // ---------- public live ----------
+  // Everything happens inside the video box, like a live stream: viewer count on top, chat floating bottom-left,
+  // controls / gifts on the right. "Public Live" in the menu opens your own live page straight away
+  // (camera preview first, Start makes it live). Other people's lives are opened from the Home page cards.
+  const unliveUi = [];
+  const gname = (u) => `${esc(u.avatar)} ${esc(u.displayName)}`;
+  // Live chat lines over the video. Gifts get a green + gold highlight.
+  function liveUi(box, countEl) {
+    const line = (html, cls = '') => { const d = document.createElement('div'); d.className = 'vc-msg ' + cls; d.innerHTML = html; box.appendChild(d); while (box.children.length > 15) box.firstChild.remove(); };
+    const onC = (m) => line(`<b>${gname(m.user)}</b> ${esc(m.text || '')}${CN.media.html(m.media, { from: m.user.id, source: 'live', small: true })}`, m.user.id === S.user.id ? 'mine' : '');
+    const onG = (g) => line(`<b class="lv-gname">${gname(g.user)}</b> sent 🎁 ${esc(g.gift)} <span class="lv-gprice">${g.price}💎</span>`, 'lv-gift');
     const onN = ({ viewers }) => { countEl.textContent = '👁 ' + viewers; };
     sock().on('live:comment', onC); sock().on('live:gift', onG); sock().on('live:count', onN);
     unliveUi.push(() => { sock().off('live:comment', onC); sock().off('live:gift', onG); sock().off('live:count', onN); });
+    return line;
   }
-  screens['live-watch'] = async (v, { id }) => {
-    const r = await emit('live:join', { liveId: id }); if (r.error) { v.innerHTML = `<div class="card"><p class="err">${esc(r.error)}</p><button class="btn" data-go="lives">Back</button></div>`; return; }
+  const chatForm = (ph) => `<form class="vc-form" id="mf"><input id="mi" maxlength="150" placeholder="${ph}" autocomplete="off"><button class="vc-send" aria-label="Send">${SEND_SVG}</button></form>`;
+  // Gmail users: emoji, GIFs, photos and videos in the live chat (the server sends them back to everyone, me too).
+  const liveMedia = () => CN.media.attach($('#mf'), $('#mi'), { scope: 'live', send: async ({ media }) => { const x = await emit('live:comment', { media }); if (x.error) toast(x.error, 'error'); } });
+  const sendComment = (line) => async (e) => { e.preventDefault(); const t = $('#mi').value.trim(); if (!t) return; $('#mi').value = ''; const x = await emit('live:comment', { text: t }); if (x.error) toast(x.error, 'error'); };
+
+  screens['live-host'] = async (v) => {
+    let stream, peers = new Map(), state = 'preview', liveId = null, thumbTimer = null; // state: preview | live | paused
+    try { stream = await getCamera('detail'); } catch { v.innerHTML = '<div class="card"><p class="err">Camera and microphone permission is needed to go live.</p><button class="btn" data-go="home">Back home</button></div>'; return; }
+    v.innerHTML = `<div class="vids lv-stage"><video id="lv" autoplay playsinline muted></video>
+      <div class="lv-top"><span class="lv-badge" id="lvst"></span><span class="lv-count" id="vc">👁 0</span></div>
+      <div class="lv-paused" id="lvp" hidden>⏸ Live paused<small>Press Start to continue</small></div>
+      <div class="vc-chat lv-chat"><div class="vc-msgs" id="msgs" aria-live="polite"></div><div id="mfwrap" hidden>${chatForm('Reply to your viewers…')}</div></div>
+      <div class="lv-ctrl"><button class="lv-btn start" id="bstart">▶ Start</button><button class="lv-btn stop" id="bstop">⏸ Stop</button><button class="lv-btn end" id="bend">⏹ End Live</button></div></div>`;
+    $('#lv').srcObject = stream; const line = liveUi($('#msgs'), $('#vc'));
+    $('#mf').onsubmit = sendComment(line); liveMedia();
+    const draw = () => {
+      $('#lvst').className = 'lv-badge ' + state; $('#lvst').textContent = { preview: '● Preview · not live yet', live: '● LIVE', paused: '⏸ PAUSED' }[state];
+      $('#bstart').disabled = state === 'live'; $('#bstop').disabled = state !== 'live'; $('#bend').disabled = state === 'preview';
+      $('#bstart').textContent = state === 'paused' ? '▶ Continue' : '▶ Start';
+      $('#lvp').hidden = state !== 'paused'; $('#mfwrap').hidden = state === 'preview';
+      if (state === 'preview') $('#vc').textContent = '👁 0';
+    };
+    const tracks = (on) => stream.getTracks().forEach((t) => { t.enabled = on; });
+    // A small portrait snapshot of the camera for the live cards on the home page.
+    const snap = () => {
+      const vid = $('#lv'); if (state !== 'live' || !vid || !vid.videoWidth) return;
+      const W = 270, H = 480, c = document.createElement('canvas'); c.width = W; c.height = H;
+      const scale = Math.max(W / vid.videoWidth, H / vid.videoHeight), sw = W / scale, sh = H / scale;
+      const g = c.getContext('2d'); g.translate(W, 0); g.scale(-1, 1); // same mirror as the host preview
+      g.drawImage(vid, (vid.videoWidth - sw) / 2, (vid.videoHeight - sh) / 2, sw, sh, 0, 0, W, H);
+      sock().emit('live:thumb', { image: c.toDataURL('image/jpeg', 0.6) });
+    };
+    const closePeers = () => { peers.forEach((p) => p.close()); peers.clear(); };
+    // Like busy(), but the buttons' enabled state comes from draw() afterwards.
+    const act = (fn) => async (e) => { e.currentTarget.disabled = true; try { await fn(); } catch (err) { toast(err.message, 'error'); } finally { draw(); } };
+    $('#bstart').onclick = act(async () => {
+      if (state === 'preview') {
+        const r = await emit('live:start', {}); if (r.error) return toast(r.error, 'error');
+        liveId = r.liveId; $('#msgs').innerHTML = ''; line('🔴 You are live! Say hello to your viewers.', 'lv-sys');
+        setTimeout(snap, 1500); thumbTimer = setInterval(snap, 8000);
+      } else { const r = await emit('live:pause', { paused: false }); if (r.error) return toast(r.error, 'error'); }
+      tracks(true); state = 'live'; draw();
+    });
+    $('#bstop').onclick = act(async () => { const r = await emit('live:pause', { paused: true }); if (r.error) return toast(r.error, 'error'); tracks(false); state = 'paused'; draw(); });
+    // End Live: the live is cut for everyone and you go back to the Home page (leaving this page turns the camera off).
+    $('#bend').onclick = async () => {
+      if (!confirm('End your live?')) return;
+      $('#bend').disabled = true; clearInterval(thumbTimer);
+      await emit('live:end'); liveId = null; toast('Your live has ended', 'success'); go('home');
+    };
+    const onViewer = ({ viewerId }) => { const p = makePeer({ stream, sharp: true, maxBitrate: perViewerBitrate(peers.size + 1), sendSignal: (d) => sock().emit('live:signal', { to: viewerId, data: d }) }); peers.set(viewerId, p); p.offer().catch(() => {}); retuneLive(peers); };
+    const onSignal = ({ from, data }) => { const p = peers.get(from); if (p) p.handle(data).catch(() => {}); };
+    const onLeft = ({ viewerId }) => { const p = peers.get(viewerId); if (p) { p.close(); peers.delete(viewerId); retuneLive(peers); } };
+    const onEnded = ({ reason }) => { toast(reason, 'info'); clearInterval(thumbTimer); closePeers(); tracks(true); liveId = null; state = 'preview'; draw(); }; // e.g. an admin stopped it
+    sock().on('live:viewer', onViewer); sock().on('live:signal', onSignal); sock().on('live:viewer-left', onLeft); sock().on('live:ended', onEnded);
+    draw();
+    return async () => { clearInterval(thumbTimer); sock().off('live:viewer', onViewer); sock().off('live:signal', onSignal); sock().off('live:viewer-left', onLeft); sock().off('live:ended', onEnded); closePeers(); unliveUi.splice(0).forEach((f) => f()); stopStream(stream); if (liveId) await emit('live:end'); };
+  };
+  // The menu's "Public Live" opens your own live page directly.
+  screens.lives = screens['live-host'];
+
+  screens['live-watch'] = async (v, params) => {
+    const id = params && params.id; if (!id) return go('home');
+    const r = await emit('live:join', { liveId: id }); if (r.error) { v.innerHTML = `<div class="card"><p class="err">${esc(r.error)}</p><button class="btn" data-go="home">Back home</button></div>`; return; }
     let peer = null; const hostId = r.live.host.id;
-    v.innerHTML = `<div class="vids"><video id="rv" autoplay playsinline></video><div class="ov">🔴 ${esc(r.live.title)} · ${esc(r.live.host.displayName)} <span id="vc">👁 ${r.live.viewers}</span></div></div>
-      <div class="gifts">${Object.entries(S.cfg.gifts).map(([g, p]) => `<button class="btn sm sec" data-g="${esc(g)}">🎁 ${esc(g)} ${p}💎</button>`).join('')}</div>
-      <div class="chatbox" style="height:220px"><div class="msgs" id="msgs"></div></div><form class="row mt" id="mf"><input id="mi" maxlength="150" placeholder="Say something..." autocomplete="off"><button class="btn fit">Send</button></form>
-      <div class="ctrl"><button class="btn sec" id="lv">Leave</button><button class="btn sec" id="rep">⚑ Report</button></div>`;
+    v.innerHTML = `<div class="vids lv-stage"><video id="rv" autoplay playsinline></video>
+      <div class="lv-top"><span class="lv-badge live">● LIVE</span><span class="lv-host">${gname(r.live.host)}</span><span class="lv-count" id="vc">👁 ${r.live.viewers}</span></div>
+      <div class="lv-paused" id="lvp" ${r.live.paused ? '' : 'hidden'}>⏸ The live is paused<small>It will continue soon</small></div>
+      <div class="vc-chat lv-chat"><div class="vc-msgs" id="msgs" aria-live="polite"></div>${chatForm('Say something…')}</div>
+      <div class="lv-ctrl"><button class="lv-btn gift" id="bgift" aria-expanded="false">🎁 Gift</button><button class="lv-btn" id="brep">⚑ Report</button><button class="lv-btn end" id="bleave">Leave</button></div>
+      <div class="lv-gifts" id="gifts" hidden><b>Send a gift 💎</b>${Object.entries(S.cfg.gifts).map(([g, p]) => `<button data-g="${esc(g)}">🎁 ${esc(g)}<span>${p} 💎</span></button>`).join('')}</div></div>`;
+    const line = liveUi($('#msgs'), $('#vc'));
+    line(`You joined ${gname(r.live.host)}'s live. Be kind 💚`, 'lv-sys');
+    $('#mf').onsubmit = sendComment(line); liveMedia();
     const onSignal = ({ from, data }) => { if (from !== hostId) return; if (!peer) peer = makePeer({ sendSignal: (d) => sock().emit('live:signal', { to: hostId, data: d }), onTrack: (s) => { $('#rv').srcObject = s; } }); peer.handle(data).catch(() => {}); };
-    const onEnded = ({ reason }) => { toast(reason, 'info'); go('lives'); };
-    sock().on('live:signal', onSignal); sock().on('live:ended', onEnded); liveUi($('#msgs'), $('#vc'));
-    $('#mf').onsubmit = async (e) => { e.preventDefault(); const t = $('#mi').value.trim(); if (!t) return; $('#mi').value = ''; const x = await emit('live:comment', { text: t }); if (x.error) toast(x.error, 'error'); };
-    $$('[data-g]', v).forEach((b) => b.onclick = () => busy(b, async () => { const x = await emit('live:gift', { gift: b.dataset.g }); if (x.error) toast(x.error, 'error'); else CN.refresh(); }));
-    $('#lv').onclick = () => go('lives');
-    $('#rep').onclick = () => busy($('#rep'), async () => { const reason = prompt('Why are you reporting this live?'); if (reason) { await api('/report', { method: 'POST', body: { targetId: hostId, source: 'live', reason } }); toast('Report sent. Thank you.', 'success'); } });
-    return async () => { sock().off('live:signal', onSignal); sock().off('live:ended', onEnded); unliveUi.splice(0).forEach((f) => f()); if (peer) peer.close(); await emit('live:leave'); };
+    const onEnded = ({ reason }) => { toast(reason, 'info'); go('home'); };
+    const onPaused = ({ paused }) => { $('#lvp').hidden = !paused; };
+    sock().on('live:signal', onSignal); sock().on('live:ended', onEnded); sock().on('live:paused', onPaused);
+    $('#bgift').onclick = () => { const g = $('#gifts'); g.hidden = !g.hidden; $('#bgift').setAttribute('aria-expanded', !g.hidden); };
+    $$('[data-g]', v).forEach((b) => b.onclick = () => busy(b, async () => { const x = await emit('live:gift', { gift: b.dataset.g }); if (x.error) toast(x.error, 'error'); else { $('#gifts').hidden = true; CN.refresh(); } }));
+    $('#bleave').onclick = () => go('home');
+    $('#brep').onclick = () => busy($('#brep'), async () => { const reason = prompt('Why are you reporting this live?'); if (reason) { await api('/report', { method: 'POST', body: { targetId: hostId, source: 'live', reason } }); toast('Report sent. Thank you.', 'success'); } });
+    return async () => { sock().off('live:signal', onSignal); sock().off('live:ended', onEnded); sock().off('live:paused', onPaused); unliveUi.splice(0).forEach((f) => f()); if (peer) peer.close(); await emit('live:leave'); };
   };
 })();

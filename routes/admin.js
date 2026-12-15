@@ -2,6 +2,7 @@ const router = require('express').Router();
 const db = require('../db');
 const { auth, adminOnly } = require('../middleware');
 const { httpErr, clean, getUser, addWallet, getSettings, setSetting, DEFAULTS } = require('../lib');
+const { listDevices } = require('../lib/devices');
 router.use(auth, adminOnly);
 const log = (adminId, action, detail) => db.prepare('INSERT INTO admin_logs(admin_id,action,detail) VALUES(?,?,?)').run(adminId, action, String(detail).slice(0, 500));
 const one = (sql, ...a) => db.prepare(sql).get(...a).v;
@@ -77,5 +78,7 @@ router.post('/notify', (req, res) => {
   db.prepare('INSERT INTO notifications(title,body) VALUES(?,?)').run(title, body);
   req.app.get('rt').broadcast('notice', { title, body }); log(req.user.id, 'notify', title); res.json({ ok: true });
 });
+// Devices with the accounts used on them. IP addresses are deliberately left out for normal admins.
+router.get('/devices', (req, res) => res.json(listDevices({ q: req.query.q, includeIp: false })));
 router.get('/logs', (req, res) => res.json(db.prepare('SELECT l.*, u.display_name FROM admin_logs l JOIN users u ON u.id=l.admin_id ORDER BY l.id DESC LIMIT 50').all()));
 module.exports = router;

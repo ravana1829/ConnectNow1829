@@ -41,11 +41,28 @@
       $('#retry-admins').onclick = loadAdmins;
     }
   }
+  async function loadDevices(q = '') {
+    const list = $('#device-list');
+    list.innerHTML = '<p class="muted">Loading devices…</p>';
+    try {
+      const devices = await api('/devices?q=' + encodeURIComponent(q));
+      $('#device-count').textContent = String(devices.length).padStart(2, '0');
+      list.innerHTML = devices.length ? `<div class="tw"><table><tr><th>Device</th><th>Accounts</th><th>Users</th><th>IP addresses</th></tr>${devices.map((d) => `<tr>
+        <td><b title="${esc(d.device_id)}">#${esc(d.device_id.slice(0, 8))}</b><br><span class="muted small">last ${esc(d.last_seen)}</span></td>
+        <td><b class="${d.accounts > 1 ? 'err' : ''}">${d.accounts}</b><br><span class="muted small">${d.logins} logins</span></td>
+        <td>${d.users.map((u) => `${esc(u.display_name)} #${esc(u.tag)} <span class="muted small">(ID ${u.id}${u.is_guest ? ' · guest' : ''}${u.banned ? ' · banned' : ''}${u.deleted ? ' · deleted' : ''})</span>`).join('<br>')}</td>
+        <td>${(d.ips || []).map((ip) => `${esc(ip.ip)} <span class="muted small">(${ip.logins}×, last ${esc(ip.last_seen)})</span>`).join('<br>') || '—'}</td></tr>`).join('')}</table></div>` : '<p class="empty-state">No device data yet.</p>';
+    } catch (error) {
+      list.innerHTML = `<p class="err">${esc(error.message)}</p>`;
+    }
+  }
   function start() {
     $('#login').hidden = true;
     $('#console').hidden = false;
     loadAdmins();
+    loadDevices();
   }
+  $('#device-form').onsubmit = (event) => { event.preventDefault(); loadDevices($('#device-q').value); };
   $('#login-form').onsubmit = async (event) => {
     event.preventDefault();
     const error = $('#login-error');

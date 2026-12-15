@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 120 120" role="img" aria-label="ConnectNow logo">
+  <defs>
+    <path id="cn-h" d="M50 90C20 70 6 52 8 33 10 17 24 8 36 10c7 1 12 6 14 12 2-6 7-11 14-12 12-2 26 7 28 23 2 19-12 37-42 57z"/>
+    <linearGradient id="cn-heart" x1="8" y1="10" x2="92" y2="80" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3BE6D0"/>
+      <stop offset=".45" stop-color="#4C9BFF"/>
+      <stop offset="1" stop-color="#A26BFF"/>
+    </linearGradient>
+    <linearGradient id="cn-inner" x1="10" y1="20" x2="90" y2="85" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0E8C8A"/>
+      <stop offset=".5" stop-color="#2F55D8"/>
+      <stop offset="1" stop-color="#6A36E0"/>
+    </linearGradient>
+    <linearGradient id="cn-person" x1="25" y1="30" x2="75" y2="75" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#18C2AE"/>
+      <stop offset=".5" stop-color="#3D74F0"/>
+      <stop offset="1" stop-color="#8048FF"/>
+    </linearGradient>
+    <linearGradient id="cn-bubble" x1="35" y1="63" x2="65" y2="89" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2EDBC6"/>
+      <stop offset=".5" stop-color="#4F86FF"/>
+      <stop offset="1" stop-color="#A462FF"/>
+    </linearGradient>
+    <radialGradient id="cn-gloss" cx="32" cy="22" r="26" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity=".45"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="cn-glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="5"/></filter>
+    <filter id="cn-soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="2.2"/></filter>
+    <filter id="cn-shadow" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="1.6" stdDeviation="1.6" flood-color="#0A1030" flood-opacity=".45"/></filter>
+  </defs>
+
+  <g transform="translate(10 10)">
+    <!-- outer glow -->
+    <use xlink:href="#cn-h" href="#cn-h" fill="url(#cn-heart)" filter="url(#cn-glow)" opacity=".75"/>
+    <!-- heart -->
+    <use xlink:href="#cn-h" href="#cn-h" fill="url(#cn-heart)"/>
+    <!-- darker inner heart for depth -->
+    <use xlink:href="#cn-h" href="#cn-h" fill="url(#cn-inner)" opacity=".5" transform="translate(50 57) scale(.8) translate(-50 -57)"/>
+    <!-- top-left shine -->
+    <use xlink:href="#cn-h" href="#cn-h" fill="url(#cn-gloss)"/>
+    <!-- thin bright rim -->
+    <use xlink:href="#cn-h" href="#cn-h" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.2"/>
+
+    <g transform="translate(50 47) scale(.8) translate(-50 -50)">
+      <!-- soft white halo behind the two people -->
+      <g fill="#fff" stroke="#fff" stroke-width="9" stroke-linejoin="round" opacity=".9" filter="url(#cn-soft)">
+        <circle cx="39" cy="39" r="10"/><circle cx="61" cy="39" r="10"/>
+        <path d="M23 76v-4c0-10 7-17 16-17s16 7 16 17v4z"/><path d="M45 76v-4c0-10 7-17 16-17s16 7 16 17v4z"/>
+      </g>
+      <!-- two people -->
+      <g fill="url(#cn-person)" filter="url(#cn-shadow)">
+        <path d="M23 76v-4c0-10 7-17 16-17s16 7 16 17v4z"/>
+        <path d="M45 76v-4c0-10 7-17 16-17s16 7 16 17v4z" stroke="#fff" stroke-width="2.4"/>
+        <g stroke="#fff" stroke-width="2.4"><circle cx="39" cy="39" r="10"/><circle cx="61" cy="39" r="10"/></g>
+      </g>
+      <!-- video chat bubble -->
+      <g filter="url(#cn-shadow)">
+        <path d="M40 66h20a5.5 5.5 0 0 1 5.5 5.5v7a5.5 5.5 0 0 1-5.5 5.5h-8l-4 5.5V84h-8a5.5 5.5 0 0 1-5.5-5.5v-7A5.5 5.5 0 0 1 40 66z" fill="url(#cn-bubble)" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/>
+      </g>
+      <rect x="42.5" y="71.5" width="10" height="7" rx="1.6" fill="#fff"/>
+      <path d="M53.5 75l5-3v6z" fill="#fff" stroke="#fff" stroke-width=".8" stroke-linejoin="round"/>
+    </g>
+  </g>
+</svg>

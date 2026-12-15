@@ -28,11 +28,19 @@ const clean = (v, max = 255) => String(v == null ? '' : v).replace(/[\u0000-\u00
 const istDate = (offsetDays = 0) => new Date(Date.now() + 5.5 * 3600e3 + offsetDays * 86400e3).toISOString().slice(0, 10);
 const level = (points) => Math.floor(Math.sqrt(points / 10)) + 1;
 
+// Profile choices shown on live cards. Countries are ISO codes (the app turns them into flags).
+const LANGUAGES = ['English', 'Tamil', 'Hindi', 'Telugu', 'Malayalam', 'Kannada', 'Bengali', 'Urdu', 'Arabic', 'Sinhala', 'Other'];
+const COUNTRIES = { IN: 'India', LK: 'Sri Lanka', BD: 'Bangladesh', PK: 'Pakistan', NP: 'Nepal', AE: 'UAE', SA: 'Saudi Arabia', QA: 'Qatar',
+  MY: 'Malaysia', SG: 'Singapore', GB: 'United Kingdom', US: 'United States', CA: 'Canada', AU: 'Australia', OT: 'Other' };
+
 const getUser = (id) => db.prepare('SELECT * FROM users WHERE id=?').get(id);
-const publicUser = (u) => ({ id: u.id, displayName: u.display_name, tag: u.tag, avatar: u.avatar, level: level(u.points) });
+const publicUser = (u) => ({ id: u.id, displayName: u.display_name, tag: u.tag, avatar: u.avatar, level: level(u.points),
+  language: u.language || null, country: u.country || null });
+// Gmail extras (emoji, GIFs, photos, videos): Google sign-in, or a non-guest account whose email is a Gmail address.
+const hasGmail = (u) => !!(u && !u.is_guest && (u.google_sub || /@(gmail|googlemail)\.com$/i.test(u.email || '')));
 const selfUser = (u) => ({ ...publicUser(u), uid: u.uid, email: u.email, isGuest: !!u.is_guest, age: u.age, gender: u.gender, role: u.role,
   paid: u.diamonds_paid, bonus: u.diamonds_bonus, diamonds: u.diamonds_paid + u.diamonds_bonus, points: u.points, freeLeft: u.free_left,
-  streak: u.streak, refCode: u.ref_code });
+  streak: u.streak, refCode: u.ref_code, hasPassword: !!u.password_hash, gmail: hasGmail(u) });
 
 const addWallet = db.transaction((userId, { paid = 0, bonus = 0 }, kind, reason, ref = null) => {
   db.prepare('UPDATE users SET diamonds_paid=diamonds_paid+?, diamonds_bonus=diamonds_bonus+? WHERE id=?').run(paid, bonus, userId);
@@ -65,4 +73,4 @@ function fileReport(reporterId, targetId, source, reason, evidence) {
   return { ok: true };
 }
 
-module.exports = { getSettings, setSetting, clearSettingsCache, httpErr, clean, istDate, level, getUser, publicUser, selfUser, addWallet, spend, addPoints, isBlockedEitherWay, newCode, fileReport, DEFAULTS };
+module.exports = { LANGUAGES, COUNTRIES, getSettings, setSetting, clearSettingsCache, httpErr, clean, istDate, level, getUser, publicUser, selfUser, hasGmail, addWallet, spend, addPoints, isBlockedEitherWay, newCode, fileReport, DEFAULTS };

@@ -5,6 +5,7 @@ const db = require('../db');
 const { auth, superadminOnly } = require('../middleware');
 const { clean, httpErr, newCode, DEFAULTS } = require('../lib');
 const { purgeApplicationData } = require('../lib/data-management');
+const { listDevices } = require('../lib/devices');
 
 router.use(auth, superadminOnly);
 
@@ -46,6 +47,9 @@ router.delete('/admins/:id', (req, res) => {
   })();
   res.json({ ok: true });
 });
+
+// Devices with their accounts and IP addresses (Super Admin only).
+router.get('/devices', (req, res) => res.json(listDevices({ q: req.query.q, includeIp: true })));
 
 router.post('/purge', (req, res) => {
   if (req.body.confirmation !== 'PURGE ALL DATA') throw httpErr(400, 'Type PURGE ALL DATA to confirm');

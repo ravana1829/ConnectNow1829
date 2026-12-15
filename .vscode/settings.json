@@ -1,5 +1,9 @@
 {
   "liveServer.settings.port": 5501,
   "liveServer.settings.root": "/public",
-  "files.exclude": { "node_modules": true, "**/*.db*": true }
+  "files.exclude": {
+    "node_modules": true,
+    "**/*.db*": true
+  },
+  "python.terminal.useEnvFile": true
 }

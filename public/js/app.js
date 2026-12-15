@@ -63,8 +63,9 @@ const CN = (() => {
   };
   const t = (k) => (T[LANG] && T[LANG][k]) || T.en[k] || k;
   function applyLang() {
-    const keys = { home: 'home', posts: 'community', wallet: 'wallet', me: 'me' };
-    $$('#tabs button').forEach((b) => { const k = keys[b.dataset.go]; if (k) b.lastChild.textContent = t(k); });
+    // Mobile tabs are icon-only, so the translated name goes into the screen-reader label and tooltip.
+    const keys = { home: 'home' };
+    $$('#tabs button').forEach((b) => { const k = keys[b.dataset.go]; if (k) { b.setAttribute('aria-label', t(k)); b.title = t(k); } });
     document.documentElement.lang = LANG === 'ta' ? 'ta' : 'en';
   }
   function setLang(code) { LANG = code; localStorage.setItem(LANG_KEY, code); applyLang(); }
@@ -77,8 +78,10 @@ const CN = (() => {
     S.cleanup = null;
     if (cleanup) { try { await cleanup(); } catch { /* ignore */ } }
     if (navigation !== S.navigation) return;
+    if (S.screen !== name) S.prevScreen = S.screen; // for the Back button on profile pages
     S.screen = name; location.hash = '#/' + name;
-    const fullscreen = ['text', 'video', 'group', 'live-host', 'live-watch'].includes(name);
+    // Every screen keeps the sidebar / bottom tabs visible now (add a name here to hide them on a screen).
+    const fullscreen = [].includes(name);
     $('#tabs').hidden = fullscreen;
     $('#desktop-nav').hidden = fullscreen;
     $('#app-shell').classList.toggle('immersive', fullscreen);
@@ -102,36 +105,114 @@ const CN = (() => {
   document.addEventListener('click', (e) => { const g = e.target.closest('[data-go]'); if (g && S.user) { e.preventDefault(); go(g.dataset.go); } });
 
   // ---------- auth screen ----------
+  // A random id for this browser. It survives logout, so admins can see when one device makes several accounts.
+  function deviceId() {
+    let d = localStorage.getItem('cn_device');
+    if (!/^[A-Za-z0-9-]{8,64}$/.test(d || '')) {
+      d = crypto.randomUUID ? crypto.randomUUID() : [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+      localStorage.setItem('cn_device', d);
+    }
+    return d;
+  }
+  const G_LOGO = '<svg class="g-logo" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>';
+
   function authScreen() {
     $('#app-shell').hidden = true; const box = $('#auth'); box.hidden = false;
     const refCode = new URLSearchParams(location.search).get('ref') || '';
-    let mode = refCode ? 'register' : 'guest';
-    const draw = () => {
-      const needsProfile = mode !== 'login', needsAcct = mode !== 'guest';
-      box.innerHTML = `<div class="card"><h2 class="center">Connect<span style="color:var(--brand2)">Now</span></h2><p class="center muted small">Meet new people · புதிய நண்பர்களைச் சந்திக்கவும்</p>
-      ${sessionStorage.getItem('cn_msg') ? `<p class="err center">${esc(sessionStorage.getItem('cn_msg'))}</p>` : ''}
-      <div class="seg"><button data-m="guest" class="${mode === 'guest' ? 'on' : ''}">Guest</button><button data-m="login" class="${mode === 'login' ? 'on' : ''}">Login</button><button data-m="register" class="${mode === 'register' ? 'on' : ''}">Sign up</button></div>
-      <form id="af" novalidate>
-      ${needsProfile ? `<label for="dn">Display name (not your email)</label><input id="dn" name="displayName" maxlength="20" autocomplete="nickname">
-        <div class="row"><div><label for="ag">Age</label><input id="ag" name="age" type="number" min="18" max="99" inputmode="numeric"></div>
-        <div><label for="gn">Gender (optional)</label><select id="gn" name="gender"><option value="hidden">Prefer not to say</option><option value="male">Male</option><option value="female">Female</option><option value="other">Other</option></select></div></div>` : ''}
-      ${needsAcct ? `<label for="em">Email</label><input id="em" name="email" type="email" autocomplete="email"><label for="pw">Password</label><input id="pw" name="password" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}">` : ''}
-      ${mode === 'register' ? `<label for="rf">Referral code (optional)</label><input id="rf" name="ref" value="${esc(refCode)}" maxlength="12">` : ''}
-      ${needsProfile ? `<label class="inline mt"><input type="checkbox" name="adult"> <span>I self-declare that I am 18 or older. This checkbox is not identity or age verification. I agree to the <a href="/terms.html" target="_blank">Terms</a>, <a href="/privacy.html" target="_blank">Privacy Policy</a> and <a href="/guidelines.html" target="_blank">Community Guidelines</a>.</span></label>` : ''}
-      <p class="err" id="aerr" role="alert"></p><button class="btn block" id="abtn">${mode === 'guest' ? 'Continue as Guest' : mode === 'login' ? 'Login' : 'Create account'}</button></form></div>`;
-      sessionStorage.removeItem('cn_msg');
-      $$('[data-m]', box).forEach((b) => b.onclick = () => { mode = b.dataset.m; draw(); });
-      $('#af').onsubmit = async (e) => {
-        e.preventDefault(); const f = e.target, err = $('#aerr'); err.textContent = '';
-        const body = {}; [...new FormData(f)].forEach(([k, v]) => { body[k] = v; });
-        if (needsProfile) { body.adult = f.elements.adult.checked; body.age = parseInt(body.age); if (!body.adult) { err.textContent = 'Please confirm you are 18 or older.'; return; } }
-        if (needsAcct && !/^\S+@\S+\.\S+$/.test(body.email || '')) { err.textContent = 'Enter a valid email.'; return; }
-        await busy($('#abtn'), async () => {
-          try { const r = await api('/auth/' + mode, { method: 'POST', body }); localStorage.setItem('cn_token', r.token); S.user = r.user; box.hidden = true; start(); }
-          catch (er) { err.textContent = er.message; }
-        });
-      };
+    const lastEmail = localStorage.getItem('cn_last_email') || ''; // last account used on this device (never the password)
+    const wantGmail = sessionStorage.getItem('cn_auth_mode') === 'gmail'; sessionStorage.removeItem('cn_auth_mode');
+    let mode = refCode ? 'register' : (wantGmail || lastEmail) ? 'gmail' : 'guest';
+    let gPending = null; // first Gmail login: { credential, email } until the profile step is done
+    let gInit = false;
+    const notice = sessionStorage.getItem('cn_msg'); sessionStorage.removeItem('cn_msg');
+    const floaters = ['💬', '🎥', '❤️', '👋', '✨', '🎁', '💬', '🎥', '❤️', '😊', '✨', '👋'];
+    box.innerHTML = `<div class="auth-bg" aria-hidden="true"><i class="orb o1"></i><i class="orb o2"></i><i class="orb o3"></i>${floaters.map((f, i) => `<span class="float f${i}">${f}</span>`).join('')}</div>
+      <div class="auth-card"><a class="auth-back" href="/">← Back</a>
+        <img class="auth-logo" src="/img/logo.svg" alt="" width="120" height="120"><h1 class="auth-title">Connect<span>Now</span></h1><p class="auth-tag">Meet new people. Instantly.</p>
+        ${notice ? `<p class="err center" role="alert">${esc(notice)}</p>` : ''}<div id="auth-body"></div></div>`;
+    const host = $('#auth-body');
+    const finish = (r, email) => {
+      localStorage.setItem('cn_token', r.token); if (email) localStorage.setItem('cn_last_email', email);
+      S.user = r.user; box.hidden = true; box.innerHTML = ''; start();
     };
+    const profileHtml = `<label for="dn">Display name (not your email)</label><input id="dn" name="displayName" maxlength="20" autocomplete="nickname">
+      <div class="row"><div><label for="ag">Age</label><input id="ag" name="age" type="number" min="18" max="99" inputmode="numeric"></div>
+      <div><label for="gn">Gender (optional)</label><select id="gn" name="gender"><option value="hidden">Prefer not to say</option><option value="male">Male</option><option value="female">Female</option><option value="other">Other</option></select></div></div>`;
+    const adultHtml = `<label class="inline mt auth-check"><input type="checkbox" name="adult"> <span>I confirm I am 18 or older (self-declared) and agree to the <a href="/terms.html" target="_blank">Terms</a>, <a href="/privacy.html" target="_blank">Privacy Policy</a> and <a href="/guidelines.html" target="_blank">Community Guidelines</a>.</span></label>`;
+    const pwHtml = (auto) => `<label for="pw">Password</label><div class="pw-wrap"><input id="pw" name="password" type="password" autocomplete="${auto}"><button type="button" class="pw-eye" aria-label="Show password">👁</button></div>`;
+    const errHtml = '<p class="err" id="aerr" role="alert"></p>';
+
+    const draw = () => {
+      const tab = (m, label) => `<button type="button" role="tab" aria-selected="${mode === m}" data-m="${m}" class="${mode === m ? 'on' : ''}">${label}</button>`;
+      let form;
+      if (gPending) {
+        form = `<p class="center small muted">Almost done! Creating your account for <b>${esc(gPending.email)}</b></p>
+          <form id="af" novalidate>${profileHtml}${adultHtml}${errHtml}<button class="btn block" id="abtn">Continue</button><button type="button" class="btn sec block mt" id="gcancel">Cancel</button></form>`;
+      } else if (mode === 'guest') {
+        form = `<form id="af" novalidate>${profileHtml}${adultHtml}${errHtml}<button class="btn block" id="abtn">Continue as Guest</button>
+          <p class="small muted center mt">A guest account cannot be recovered after logout. To keep it, add an email later in Profile.</p></form>`;
+      } else if (mode === 'gmail') {
+        form = `<div id="gbtn" class="g-wrap"><p class="small muted center" id="gnote">Loading Gmail login…</p></div>
+          <div class="auth-or"><span>or log in with email</span></div>
+          <form id="af" novalidate><label for="em">Email</label><input id="em" name="email" type="email" autocomplete="email" value="${esc(lastEmail)}">${pwHtml('current-password')}${errHtml}<button class="btn block" id="abtn">Login</button></form>`;
+      } else {
+        form = `<form id="af" novalidate>${profileHtml}<label for="em">Email</label><input id="em" name="email" type="email" autocomplete="email">${pwHtml('new-password')}
+          <p class="small muted">8+ characters with letters and numbers.</p><label for="rf">Referral code (optional)</label><input id="rf" name="ref" value="${esc(refCode)}" maxlength="12">
+          ${adultHtml}${errHtml}<button class="btn block" id="abtn">Create account</button></form>`;
+      }
+      host.innerHTML = (gPending ? '' : `<div class="seg auth-tabs" role="tablist">${tab('guest', 'Guest')}${tab('gmail', G_LOGO + '<span>Gmail</span>')}${tab('register', 'New account')}</div>`) + form;
+      $$('[data-m]', host).forEach((b) => b.onclick = () => {
+        if (mode === 'gmail' && b.dataset.m !== 'gmail' && window.google && google.accounts) google.accounts.id.cancel(); // close One Tap when leaving the Gmail tab
+        mode = b.dataset.m; draw();
+      });
+      const eye = $('.pw-eye', host);
+      if (eye) eye.onclick = () => { const p = $('#pw'), show = p.type === 'password'; p.type = show ? 'text' : 'password'; eye.textContent = show ? '🙈' : '👁'; eye.setAttribute('aria-label', show ? 'Hide password' : 'Show password'); };
+      const cancel = $('#gcancel'); if (cancel) cancel.onclick = () => { gPending = null; draw(); };
+      $('#af').onsubmit = submit;
+      if (mode === 'gmail' && !gPending) setupGoogle();
+    };
+
+    async function submit(e) {
+      e.preventDefault(); const f = e.target, err = $('#aerr'); err.textContent = '';
+      const body = { deviceId: deviceId() }; [...new FormData(f)].forEach(([k, v]) => { body[k] = v; });
+      const needsProfile = !!gPending || mode !== 'gmail';
+      if (needsProfile) { body.adult = f.elements.adult.checked; body.age = parseInt(body.age); if (!body.adult) { err.textContent = 'Please confirm you are 18 or older.'; return; } }
+      if (!gPending && mode !== 'guest' && !/^\S+@\S+\.\S+$/.test(body.email || '')) { err.textContent = 'Enter a valid email.'; return; }
+      if (gPending) { body.credential = gPending.credential; if (refCode) body.ref = refCode; }
+      const path = gPending ? '/auth/google' : { guest: '/auth/guest', gmail: '/auth/login', register: '/auth/register' }[mode];
+      await busy($('#abtn'), async () => {
+        try { const r = await api(path, { method: 'POST', body }); finish(r, gPending ? gPending.email : body.email); }
+        catch (er) { err.textContent = er.message; }
+      });
+    }
+
+    async function setupGoogle() {
+      const note = () => $('#gnote');
+      try {
+        if (!S.cfg) S.cfg = await api('/config');
+        const cid = S.cfg.googleClientId;
+        if (!cid) { if (note()) note().textContent = 'Gmail login is coming soon. Please log in with email for now.'; return; }
+        await loadScript('https://accounts.google.com/gsi/client');
+        if (!gInit) {
+          google.accounts.id.initialize({ client_id: cid, callback: onGoogle, ux_mode: 'popup', auto_select: false,
+            cancel_on_tap_outside: true, use_fedcm_for_prompt: true, context: 'signin' });
+          gInit = true;
+        }
+        const slot = $('#gbtn'); if (!slot || mode !== 'gmail') return;
+        slot.innerHTML = '';
+        google.accounts.id.renderButton(slot, { theme: 'filled_black', size: 'large', shape: 'pill', text: 'continue_with', width: Math.max(200, Math.min(slot.clientWidth || 320, 400)) });
+        // One Tap: as soon as the Gmail tab opens, Google offers the accounts signed in on this device.
+        // The "Continue with Google" button above stays as the fallback (Google may hide One Tap, e.g. after the user closes it).
+        google.accounts.id.prompt();
+      } catch { if (note()) note().textContent = 'Gmail login could not load. Please log in with email.'; }
+    }
+    async function onGoogle(resp) {
+      try {
+        const r = await api('/auth/google', { method: 'POST', body: { credential: resp.credential, deviceId: deviceId(), ...(refCode ? { ref: refCode } : {}) } });
+        if (r.needsProfile) { gPending = { credential: resp.credential, email: r.email }; draw(); return; }
+        finish(r, r.user.email);
+      } catch (er) { const err = $('#aerr'); if (err) err.textContent = er.message; else toast(er.message, 'error'); }
+    }
     draw();
   }
 
@@ -141,11 +222,34 @@ const CN = (() => {
     const notes = await api('/notifications').catch(() => []); const seen = parseInt(localStorage.getItem('cn_seen') || '0');
     const fresh = notes.find((n) => n.id > seen); if (fresh) localStorage.setItem('cn_seen', fresh.id);
     v.innerHTML = `${fresh ? `<div class="notice">✦ <b>${esc(fresh.title)}</b> — ${esc(fresh.body)}</div>` : ''}
-      <section class="welcome-hero"><div class="welcome-copy"><p class="eyebrow">YOUR ORBIT, YOUR PEOPLE</p><h1>Make a little room<br>for <span>good energy.</span></h1><p>Meet someone new, drop into a room, or share a moment with the community.</p><div class="welcome-actions"><button class="btn" data-go="discover">Explore people <span>↗</span></button><button class="btn sec" data-go="video">Start a video</button></div></div><div class="welcome-orbit"><div class="orbit-ring"></div><span class="orbit-emoji one">✦</span><span class="orbit-emoji two">${esc(u.avatar)}</span><span class="orbit-emoji three">◌</span><span class="orbit-core">C</span></div>
-      <div class="welcome-profile"><span class="av fit">${esc(u.avatar)}</span><span><b>${esc(u.displayName)}</b><small>Level ${u.level} · ${u.points} points ${u.isGuest ? '· Guest' : ''}</small></span><span class="welcome-badge">● HERE NOW</span></div></section>
-      <div class="section-title"><div><p class="eyebrow">FIND YOUR MOMENT</p><h2>Choose how to connect</h2></div><span class="muted small">A few ways to make a connection</span></div>
-      <div class="tiles"><button class="tile feature-chat" data-go="text"><span>◌</span><b>${t('random_chat')}</b><small>A simple hello, one on one</small><i>Start a conversation ↗</i></button><button class="tile feature-video" data-go="video"><span>▣</span><b>${t('random_video')}</b><small>Meet face to face</small><i>Step into video ↗</i></button><button class="tile feature-party" data-go="group"><span>◎</span><b>${t('community_chat')}</b><small>Free · up to ${c.groupMax} people</small><i>Join the room ↗</i></button><button class="tile feature-live" data-go="lives"><span>◉</span><b>${t('public_live')}</b><small>Live conversations, shared</small><i>Explore live ↗</i></button><button class="tile feature-discover" data-go="discover"><span>✧</span><b>${t('discover')}</b><small>Find who's around now</small><i>See who's here ↗</i></button><button class="tile feature-moments" data-go="posts"><span>▤</span><b>Moments</b><small>Share something with everyone</small><i>Visit the feed ↗</i></button><button class="tile feature-rewards" data-go="wallet"><span>◇</span><b>${t('daily')}</b><small>A little something each day</small><i>View your wallet ↗</i></button><button class="tile feature-ranking" data-go="ranking"><span>↗</span><b>Community board</b><small>Celebrate active members</small><i>See the board ↗</i></button></div>
-      <p class="small muted center mt">Be kind. Never share personal details with strangers. You can <b>Report</b> or <b>Block</b> anyone.</p>`;
+      <section class="home-art" aria-hidden="true">
+        <i class="ha-glow"></i><i class="ha-ring r1"></i><i class="ha-ring r2"></i>
+        <span class="ha-orbit o1"><b>💬</b></span><span class="ha-orbit o2"><b>🎥</b></span><span class="ha-orbit o3"><b>❤️</b></span><span class="ha-orbit o4"><b>✨</b></span>
+        <img class="ha-logo" src="/img/logo.svg" alt="" width="150" height="150">
+        <span class="ha-person p1"><span class="ha-av">${esc(u.avatar)}</span><span class="ha-say">Hi! 👋</span></span>
+        <span class="ha-person p2"><span class="ha-av">😊</span><span class="ha-say">Hello!</span></span>
+        <i class="ha-spark s1"></i><i class="ha-spark s2"></i><i class="ha-spark s3"></i><i class="ha-spark s4"></i><i class="ha-spark s5"></i>
+      </section>
+      <div class="tiles"><button class="tile feature-chat" data-go="text"><span>◌</span><b>${t('random_chat')}</b><small>A simple hello, one on one</small><i>Start a conversation ↗</i></button><button class="tile feature-video" data-go="video"><span>▣</span><b>${t('random_video')}</b><small>Meet face to face</small><i>Step into video ↗</i></button><button class="tile feature-party" data-go="group"><span>◎</span><b>${t('community_chat')}</b><small>Free · up to ${c.groupMax} people</small><i>Join the room ↗</i></button><button class="tile feature-live" data-go="lives"><span>◉</span><b>${t('public_live')}</b><small>Live conversations, shared</small><i>Explore live ↗</i></button></div>
+      <section class="live-sec"><div class="live-head"><h2><span class="live-dot"></span> Live now</h2><p class="muted small">Tap anyone to join their live</p></div><div id="home-lives" class="live-grid"></div></section>`;
+    // Live cards: refresh when someone starts/ends a live, and every 15 s for fresh camera snapshots.
+    const box = $('#home-lives');
+    const flag = (cc) => (cc && cc !== 'OT' ? String.fromCodePoint(...[...cc].map((ch) => 0x1F1E6 + ch.charCodeAt(0) - 65)) : '🌐');
+    const short = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : String(n));
+    const drawLives = async () => {
+      const list = await api('/lives').catch(() => null); if (!list || !box.isConnected) return;
+      box.innerHTML = list.length ? list.map((l, k) => `<button class="live-card" data-live="${l.id}" style="--hue:${(l.host.id * 47) % 360}" aria-label="Join ${esc(l.host.displayName)}'s live">
+          ${l.thumb ? `<img src="${esc(l.thumb)}" alt="" loading="lazy">` : `<span class="lc-ph">${esc(l.host.avatar)}</span>`}
+          <span class="lc-live">● LIVE · 👁 ${l.viewers}</span><span class="lc-gifts">💎 ${short(l.gifts || 0)}</span>
+          <span class="lc-info">${l.host.language ? `<b class="lc-lang">${esc(l.host.language)}</b>` : ''}<b class="lc-name">${esc(l.host.displayName)}</b><small class="lc-title">${esc(l.title)}</small>
+            <span class="lc-meta">${flag(l.host.country)}<i class="lc-lv">★ Lv${l.host.level}</i></span></span></button>`).join('')
+        : '<div class="live-empty"><p>Nobody is live right now.</p><button class="btn" data-go="live-host">🔴 Go live</button></div>';
+      $$('[data-live]', box).forEach((b) => b.onclick = () => go('live-watch', { id: +b.dataset.live }));
+    };
+    await drawLives();
+    const onLives = () => drawLives(); if (S.socket) S.socket.on('live:list-changed', onLives);
+    const timer = setInterval(drawLives, 15000);
+    return () => { clearInterval(timer); if (S.socket) S.socket.off('live:list-changed', onLives); };
   };
 
   screens.posts = async (v) => {
@@ -212,21 +316,33 @@ const CN = (() => {
     v.innerHTML = `<h2>Me</h2><form class="card" id="pf" novalidate><label for="av">Avatar</label><select id="av" name="avatar">${['😀', '😎', '🦊', '🐼', '🦁', '🐯', '🌟', '🔥', '🐱', '🦄'].map((a) => `<option ${a === u.avatar ? 'selected' : ''}>${a}</option>`).join('')}</select>
       <label for="dn">Display name</label><input id="dn" name="displayName" value="${esc(u.displayName)}" maxlength="20"><div class="row"><div><label for="ag">Age (18+)</label><input id="ag" name="age" type="number" value="${u.age || ''}"></div>
       <div><label for="gn">Gender</label><select id="gn" name="gender">${['hidden', 'male', 'female', 'other'].map((g) => `<option ${g === u.gender ? 'selected' : ''} value="${g}">${g === 'hidden' ? 'Prefer not to say' : g}</option>`).join('')}</select></div></div>
+      <div class="row"><div><label for="lg">Language</label><select id="lg" name="language"><option value="">Choose…</option>${(S.cfg.languages || []).map((l) => `<option ${l === u.language ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
+      <div><label for="ct">Country</label><select id="ct" name="country"><option value="">Choose…</option>${Object.entries(S.cfg.countries || {}).map(([k, n]) => `<option value="${k}" ${k === u.country ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div></div>
+      <p class="small muted">Language and country are shown on your live card.</p>
       <p class="small muted">Your name is shown as <b>${esc(u.displayName)} #${esc(u.tag)}</b>. Your email is never shown to others.</p><button class="btn block">Save profile</button></form>
       ${u.isGuest ? `<form class="card" id="up" novalidate><h3>Save my account</h3><p class="small muted">Add an email + password to keep this account and protect it across devices.</p><label for="e2">Email</label><input id="e2" name="email" type="email"><label for="p2">Password</label><input id="p2" name="password" type="password"><button class="btn block mt">Save</button></form>` : `<div class="card small muted">Signed in as ${esc(u.email)}</div>`}
       <div class="card"><h3>Blocked people</h3>${blocks.length ? blocks.map((b) => `<div class="item row"><span class="av fit">${esc(b.avatar)}</span><span>${esc(b.displayName)} #${esc(b.tag)}</span><button class="btn sm sec fit" data-unb="${b.id}">Unblock</button></div>`).join('') : '<p class="muted small">You have not blocked anyone.</p>'}</div>
-      <div class="card"><h3>More</h3><div class="row"><button class="btn sec" data-go="settings">⚙️ ${t('settings')}</button><button class="btn sec" data-go="help">❓ ${t('help')}</button><button class="btn sec" data-go="discover">🧭 ${t('discover')}</button></div></div>
+      <div class="card"><h3>More</h3><div class="profile-links">
+        <button data-go="friends"><span>🤝</span>Friends &amp; requests</button><button data-go="discover"><span>🧭</span>Discover</button><button data-go="text"><span>💬</span>Random chat</button>
+        <button data-go="posts"><span>📝</span>Moments</button><button data-go="wallet"><span>💎</span>Wallet &amp; rewards</button>
+        <button data-go="ranking"><span>🏆</span>Community board</button><button data-go="settings"><span>⚙️</span>Settings</button>
+        <button data-go="help"><span>❓</span>Help &amp; support</button></div></div>
       <div class="card"><button class="btn sec block" id="inst">📲 Install app on this phone</button><p class="small muted" id="insthelp"></p>
       <p class="small"><a href="/guidelines.html" target="_blank">Community Guidelines</a> · <a href="/privacy.html" target="_blank">Privacy</a> · <a href="/terms.html" target="_blank">Terms</a> · <a href="/about.html" target="_blank">About / Contact</a></p>
       <button class="btn sec block" id="lo">Logout</button><button class="btn danger block mt" id="del">Delete my account</button></div>`;
-    $('#pf').onsubmit = (e) => { e.preventDefault(); const f = e.target; busy(f.querySelector('button'), async () => { await api('/me', { method: 'PUT', body: { avatar: f.elements.avatar.value, displayName: f.elements.displayName.value, age: f.elements.age.value, gender: f.elements.gender.value } }); await refresh(); toast('Profile saved', 'success'); }); };
+    $('#pf').onsubmit = (e) => { e.preventDefault(); const f = e.target; busy(f.querySelector('button'), async () => { await api('/me', { method: 'PUT', body: { avatar: f.elements.avatar.value, displayName: f.elements.displayName.value, age: f.elements.age.value, gender: f.elements.gender.value, language: f.elements.language.value, country: f.elements.country.value } }); await refresh(); toast('Profile saved', 'success'); }); };
     const up = $('#up'); if (up) up.onsubmit = (e) => { e.preventDefault(); busy(up.querySelector('button'), async () => { const r = await api('/auth/upgrade', { method: 'POST', body: { email: up.elements.email.value, password: up.elements.password.value } }); localStorage.setItem('cn_token', r.token); toast('Account saved!', 'success'); go('me'); }); };
     $$('[data-unb]', v).forEach((b) => b.onclick = () => busy(b, async () => { await api('/blocks/' + b.dataset.unb, { method: 'DELETE' }); go('me'); }));
-    $('#lo').onclick = () => logout();
+    $('#lo').onclick = () => {
+      if (u.isGuest && !confirm('You are using a Guest account. After logout you cannot log back in to it. To keep it, add an email above first.\n\nLogout anyway?')) return;
+      logout();
+    };
     $('#del').onclick = () => busy($('#del'), async () => {
       if (!confirm('Delete your account permanently? This cannot be undone.')) return;
-      const body = u.isGuest ? {} : { password: prompt('Enter your password to confirm:') || '' };
-      await api('/me', { method: 'DELETE', body }); logout('Your account was deleted.');
+      const body = u.hasPassword ? { password: prompt('Enter your password to confirm:') || '' } : {};
+      await api('/me', { method: 'DELETE', body });
+      if (localStorage.getItem('cn_last_email') === u.email) localStorage.removeItem('cn_last_email');
+      logout('Your account was deleted.');
     });
     $('#inst').onclick = async () => {
       if (installEvt) { installEvt.prompt(); installEvt = null; }
@@ -266,19 +382,91 @@ const CN = (() => {
       `<div class="card center"><button class="btn block" data-go="text">Start Random Chat</button></div>`;
   };
 
+  // ---------- someone's profile ----------
+  const FLAG = (cc) => (cc && cc !== 'OT' ? String.fromCodePoint(...[...cc].map((ch) => 0x1F1E6 + ch.charCodeAt(0) - 65)) : '🌐');
+  const backBtn = () => `<button class="btn sm sec fit" id="pback">← Back</button>`;
+  const wireBack = () => { const b = $('#pback'); if (b) b.onclick = () => go(S.prevScreen && S.prevScreen !== S.screen && screens[S.prevScreen] ? S.prevScreen : 'home'); };
+  screens.user = async (v, params) => {
+    const id = params && +params.id; if (!id) return go('home');
+    const draw = async () => {
+      const r = await api('/users/' + id), u = r.user, self = r.relation === 'self';
+      const lang = u.language ? esc(u.language) : '—', country = u.country ? `${FLAG(u.country)} ${esc((S.cfg.countries || {})[u.country] || u.country)}` : '—';
+      const friendBtn = {
+        none: '<button class="btn" data-f="add">➕ Add friend</button>',
+        sent: '<button class="btn sec" data-f="cancel">⏳ Request sent · Cancel</button>',
+        received: '<button class="btn" data-f="add">✔ Accept request</button><button class="btn sec" data-f="cancel">Decline</button>',
+        friends: '<button class="btn sec" data-f="cancel">✓ Friends · Remove</button>',
+      }[r.relation] || '';
+      v.innerHTML = `<div class="up">${backBtn()}
+        <div class="card up-card"><div class="up-av">${esc(u.avatar)}${u.online ? '<i class="up-on" title="Online"></i>' : ''}</div>
+          <h2>${esc(u.displayName)} <small>#${esc(u.tag)}</small></h2>
+          <p class="muted small">${u.online ? '<span class="ok">● Online now</span>' : 'Offline'}</p>
+          <div class="up-stats"><div><b>★ ${u.level}</b><span>Level</span></div><div><b>${r.friends}</b><span>Friends</span></div><div><b>${lang}</b><span>Language</span></div><div><b>${country}</b><span>Country</span></div></div>
+          ${self ? '<button class="btn block" data-go="me">Edit my profile</button>' : r.blocked
+            ? '<p class="small muted">You blocked this person.</p><button class="btn sec block" data-f="unblock">Unblock</button>'
+            : `<div class="up-actions">${friendBtn}</div><div class="up-actions"><button class="btn sec" data-f="report">⚑ Report</button><button class="btn danger" data-f="block">🚫 Block</button></div>`}
+        </div></div>`;
+      wireBack();
+      $$('[data-f]', v).forEach((b) => b.onclick = () => busy(b, async () => {
+        const a = b.dataset.f;
+        if (a === 'add') { await api('/friends/' + id, { method: 'POST' }); toast(r.relation === 'received' ? 'You are now friends!' : 'Friend request sent', 'success'); }
+        if (a === 'cancel') { if (r.relation === 'friends' && !confirm('Remove this friend?')) return; await api('/friends/' + id, { method: 'DELETE' }); }
+        if (a === 'report') { const reason = prompt('Why are you reporting this person?'); if (!reason) return; await api('/report', { method: 'POST', body: { targetId: id, source: 'group', reason } }); toast('Report sent. Thank you.', 'success'); return; }
+        if (a === 'block') { if (!confirm('Block this person? You will not see each other any more.')) return; await api('/blocks', { method: 'POST', body: { userId: id } }); toast('Blocked', 'success'); }
+        if (a === 'unblock') await api('/blocks/' + id, { method: 'DELETE' });
+        await draw();
+      }));
+    };
+    await draw();
+  };
+
+  // ---------- my friends + requests ----------
+  screens.friends = async (v) => {
+    const draw = async () => {
+      const r = await api('/friends');
+      const row = (u, btns) => `<div class="item fr-row"><button class="fr-who" data-u="${u.id}"><span class="av fit">${esc(u.avatar)}</span><span><b>${esc(u.displayName)}</b> <small class="muted">#${esc(u.tag)}</small><br><small class="muted">★ Lv ${u.level}</small></span></button>${btns}</div>`;
+      v.innerHTML = `<div class="up">${backBtn()}<h2>Friends</h2>
+        <div class="card"><h3>Friend requests ${r.requests.length ? `<span class="pill">${r.requests.length}</span>` : ''}</h3>${r.requests.length ? r.requests.map((u) => row(u, `<button class="btn sm fit" data-acc="${u.id}">Accept</button><button class="btn sm sec fit" data-dec="${u.id}">Decline</button>`)).join('') : '<p class="muted small">No new requests.</p>'}</div>
+        <div class="card"><h3>My friends (${r.friends.length})</h3>${r.friends.length ? r.friends.map((u) => row(u, '')).join('') : '<p class="muted small">No friends yet. Open someone\'s profile in the Community and tap Add friend.</p>'}</div></div>`;
+      wireBack();
+      $$('[data-u]', v).forEach((b) => b.onclick = () => go('user', { id: +b.dataset.u }));
+      $$('[data-acc]', v).forEach((b) => b.onclick = () => busy(b, async () => { await api('/friends/' + b.dataset.acc, { method: 'POST' }); toast('You are now friends!', 'success'); await draw(); }));
+      $$('[data-dec]', v).forEach((b) => b.onclick = () => busy(b, async () => { await api('/friends/' + b.dataset.dec, { method: 'DELETE' }); await draw(); }));
+    };
+    await draw();
+    const on = () => draw().catch(() => {}); S.socket && S.socket.on('friends:changed', on);
+    return () => S.socket && S.socket.off('friends:changed', on);
+  };
+
   // ---------- start ----------
   async function start() {
     $('#auth').hidden = true; $('#app-shell').hidden = false;
     try { S.cfg = await api('/config'); await refresh(); await connectSocket(); }
     catch (e) { toast(e.message, 'error'); }
+    // A group invite link looks like /app.html?g=<code>: open that group (after login if needed).
+    const invite = new URLSearchParams(location.search).get('g');
+    if (invite) { history.replaceState(null, '', location.pathname + '#/group'); return go('group', { slug: invite }); }
     const n = (location.hash.replace('#/', '') || 'home'); go(screens[n] ? n : 'home');
   }
   async function boot() {
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
     applyLang();
-    if (token()) { try { await refresh(); return start(); } catch { localStorage.removeItem('cn_token'); } }
+    if (token()) {
+      try { await refresh(); return start(); }
+      catch (e) {
+        // Forget the saved login only when the server says it is no longer valid (expired, suspended, deleted).
+        // A network or server problem keeps the user logged in and offers a retry instead.
+        if (e.status === 401 || e.status === 403) localStorage.removeItem('cn_token');
+        else return offlineScreen(e.message);
+      }
+    }
     authScreen();
   }
-  return { S, $, $$, esc, api, toast, busy, go, screens, emit, fmt, refresh, boot, loadScript, connectSocket };
+  function offlineScreen(msg) {
+    $('#app-shell').hidden = true; const box = $('#auth'); box.hidden = false;
+    box.innerHTML = `<div class="card center"><h2>Connection problem</h2><p class="muted">${esc(msg)}</p><p class="muted small">You are still logged in. Please try again.</p><button class="btn block mt" id="retry">Try again</button></div>`;
+    $('#retry').onclick = () => location.reload();
+  }
+  return { S, $, $$, esc, api, toast, busy, go, screens, emit, fmt, refresh, boot, loadScript, connectSocket, logout };
 })();
 document.addEventListener('DOMContentLoaded', () => CN.boot());

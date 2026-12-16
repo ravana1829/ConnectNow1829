@@ -33,6 +33,9 @@ const LANGUAGES = ['English', 'Tamil', 'Hindi', 'Telugu', 'Malayalam', 'Kannada'
 const COUNTRIES = { IN: 'India', LK: 'Sri Lanka', BD: 'Bangladesh', PK: 'Pakistan', NP: 'Nepal', AE: 'UAE', SA: 'Saudi Arabia', QA: 'Qatar',
   MY: 'Malaysia', SG: 'Singapore', GB: 'United Kingdom', US: 'United States', CA: 'Canada', AU: 'Australia', OT: 'Other' };
 
+// Gmail login. A Google client ID is public (every login page shows it), so the project's own ID is the default;
+// GOOGLE_CLIENT_ID in .env / Render still overrides it.
+const googleClientId = () => process.env.GOOGLE_CLIENT_ID || '420090215995-ieh79k73ugkue824dh5r6shpuj590ckv.apps.googleusercontent.com';
 const getUser = (id) => db.prepare('SELECT * FROM users WHERE id=?').get(id);
 const publicUser = (u) => ({ id: u.id, displayName: u.display_name, tag: u.tag, avatar: u.avatar, level: level(u.points),
   language: u.language || null, country: u.country || null });
@@ -73,4 +76,4 @@ function fileReport(reporterId, targetId, source, reason, evidence) {
   return { ok: true };
 }
 
-module.exports = { LANGUAGES, COUNTRIES, getSettings, setSetting, clearSettingsCache, httpErr, clean, istDate, level, getUser, publicUser, selfUser, hasGmail, addWallet, spend, addPoints, isBlockedEitherWay, newCode, fileReport, DEFAULTS };
+module.exports = { googleClientId, LANGUAGES, COUNTRIES, getSettings, setSetting, clearSettingsCache, httpErr, clean, istDate, level, getUser, publicUser, selfUser, hasGmail, addWallet, spend, addPoints, isBlockedEitherWay, newCode, fileReport, DEFAULTS };

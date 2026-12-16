@@ -3,7 +3,7 @@ const bcrypt = require('bcryptjs');
 const rateLimit = require('express-rate-limit');
 const db = require('../db');
 const { auth } = require('../middleware');
-const { LANGUAGES, COUNTRIES, httpErr, clean, istDate, getUser, publicUser, selfUser, addWallet, addPoints, getSettings, fileReport, level, isBlockedEitherWay } = require('../lib');
+const { LANGUAGES, COUNTRIES, httpErr, clean, istDate, getUser, publicUser, selfUser, addWallet, addPoints, getSettings, fileReport, level, isBlockedEitherWay, googleClientId } = require('../lib');
 const { profileFields } = require('./auth');
 
 // people online right now (for the Discover screen)
@@ -24,7 +24,7 @@ router.get('/config', (req, res) => {
   res.json({ packs: s.packs, textCost: s.text_cost, videoCost: s.video_cost, freeConnections: s.free_connections, freeVideoSeconds: s.free_video_seconds,
     gifts: s.gifts, groupMax: s.group_max, dailyRewards: s.daily_rewards, iceServers: ice,
     paymentsEnabled: testPayments, paymentMode: testPayments ? 'test' : 'disabled',
-    livePaymentsBlocked: true, languages: LANGUAGES, countries: COUNTRIES, googleClientId: process.env.GOOGLE_CLIENT_ID || '' });
+    livePaymentsBlocked: true, languages: LANGUAGES, countries: COUNTRIES, googleClientId: googleClientId() });
 });
 
 router.use(auth);

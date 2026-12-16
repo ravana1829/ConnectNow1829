@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
 const db = require('../db');
 const { sign, auth } = require('../middleware');
-const { httpErr, clean, selfUser, getUser, newCode, getSettings } = require('../lib');
+const { httpErr, clean, selfUser, getUser, newCode, getSettings, googleClientId } = require('../lib');
 const { recordLogin } = require('../lib/devices');
 
 const limiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 60, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many attempts. Try again in 15 minutes.' } });
@@ -118,7 +118,7 @@ router.post('/login', limiter, (req, res) => {
 // ---- Gmail (Google) one-click login ----
 // The browser gets a signed ID token from Google; we ask Google to check it and that it was made for our client id.
 async function verifyGoogle(credential) {
-  const clientId = process.env.GOOGLE_CLIENT_ID;
+  const clientId = googleClientId();
   if (!clientId) throw httpErr(503, 'Gmail login is not set up on this server yet');
   if (typeof credential !== 'string' || credential.length < 20 || credential.length > 4096) throw httpErr(400, 'Invalid Gmail sign-in. Please try again.');
   let r;

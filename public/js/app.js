@@ -33,8 +33,68 @@ const CN = (() => {
     location.hash = ''; location.reload();
   }
   async function refresh() {
-    const { user } = await api('/me'); S.user = user; paintTop(); return user;
+    const { user } = await api('/me'); S.user = user; paintTop(); rememberAccount(user); return user;
   }
+
+  // ---------- "Continue as": accounts used on this device ----------
+  // Saved in this browser only: id, name, avatar, kind, email (never a password). A guest row also keeps its device key.
+  const ACC_KEY = 'cn_accounts', ACC_MAX = 3;
+  function accounts() { try { const a = JSON.parse(localStorage.getItem(ACC_KEY) || '[]'); return Array.isArray(a) ? a.filter((x) => x && x.id) : []; } catch { return []; } }
+  function saveAccounts(list) {
+    // Too many: drop the oldest non-guest first (a dropped guest row can never be opened again).
+    while (list.length > ACC_MAX) { let i = -1; for (let j = list.length - 1; j >= 0; j--) if (list[j].kind !== 'guest') { i = j; break; } list.splice(i < 0 ? list.length - 1 : i, 1); }
+    localStorage.setItem(ACC_KEY, JSON.stringify(list));
+  }
+  function rememberAccount(u, key, extra) {
+    if (!u || !u.id) return;
+    const list = accounts(), old = list.find((x) => x.id === u.id) || {};
+    const kind = u.isGuest ? 'guest' : u.hasPassword ? 'email' : 'google';
+    // pk: device lock login is on for this account in this browser; pkAsked: we already offered it once.
+    const row = { id: u.id, name: u.displayName, tag: u.tag, avatar: u.avatar, kind, pk: !!old.pk, pkAsked: !!old.pkAsked, ...(extra || {}) };
+    if (key || old.key) row.key = key || old.key; // one-click "Continue as" key for this device
+    if (kind !== 'guest') row.email = u.email || '';
+    if (u.role && u.role !== 'user') delete row.key; // staff always use their password
+    saveAccounts([row, ...list.filter((x) => x.id !== u.id)]);
+  }
+  const forgetAccount = (id) => saveAccounts(accounts().filter((x) => x.id !== id));
+  const flagAccount = (id, patch) => saveAccounts(accounts().map((x) => (x.id === id ? { ...x, ...patch } : x)));
+
+  // ---------- passkeys: log in with the device lock (fingerprint, face, PIN, Windows Hello) ----------
+  const b64u = {
+    dec: (s) => Uint8Array.from(atob(String(s).replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((String(s).length + 3) % 4)), (c) => c.charCodeAt(0)).buffer,
+    enc: (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
+  };
+  async function pkSupported() {
+    // Browsers refuse passkeys on an IP address (127.0.0.1, 192.168.x.x): only a real name like localhost or the site's domain works.
+    if (/^[\d.]+$|:/.test(location.hostname)) return false;
+    try { return !!(window.PublicKeyCredential && window.isSecureContext && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()); } catch { return false; }
+  }
+  const pkCancelled = (e) => e && (e.name === 'NotAllowedError' || e.name === 'AbortError');
+  async function passkeyRegister() {
+    const { options: o, cid } = await api('/auth/passkey/register-options', { method: 'POST', body: {} });
+    const cred = await navigator.credentials.create({ publicKey: { ...o, hints: ['client-device'], challenge: b64u.dec(o.challenge), user: { ...o.user, id: b64u.dec(o.user.id) },
+      excludeCredentials: (o.excludeCredentials || []).map((c) => ({ ...c, id: b64u.dec(c.id) })) } });
+    const r = cred.response;
+    await api('/auth/passkey/register', { method: 'POST', body: { cid, response: { id: cred.id, rawId: b64u.enc(cred.rawId), type: cred.type,
+      authenticatorAttachment: cred.authenticatorAttachment || undefined, clientExtensionResults: cred.getClientExtensionResults(),
+      response: { clientDataJSON: b64u.enc(r.clientDataJSON), attestationObject: b64u.enc(r.attestationObject), transports: r.getTransports ? r.getTransports() : [] } } } });
+    flagAccount(S.user.id, { pk: true, pkAsked: true });
+  }
+  // userId: that account only ("Continue as"); null: the device lists every ConnectNow account saved on it. Returns null when the account has none.
+  async function passkeyLogin(userId) {
+    // No single account: ask only for the screen-lock accounts saved in this browser (never the "use a phone" QR list).
+    const body = userId ? { userId } : { userIds: accounts().filter((x) => x.pk).map((x) => x.id) };
+    const o = await api('/auth/passkey/login-options', { method: 'POST', body });
+    if (o.none) return null;
+    const cred = await navigator.credentials.get({ publicKey: { ...o.options, hints: ['client-device'], challenge: b64u.dec(o.options.challenge),
+      allowCredentials: (o.options.allowCredentials || []).map((c) => ({ ...c, id: b64u.dec(c.id) })) } });
+    const r = cred.response;
+    return api('/auth/passkey/login', { method: 'POST', body: { cid: o.cid, deviceId: deviceId(), response: { id: cred.id, rawId: b64u.enc(cred.rawId), type: cred.type,
+      authenticatorAttachment: cred.authenticatorAttachment || undefined, clientExtensionResults: cred.getClientExtensionResults(),
+      response: { clientDataJSON: b64u.enc(r.clientDataJSON), authenticatorData: b64u.enc(r.authenticatorData), signature: b64u.enc(r.signature),
+        userHandle: r.userHandle ? b64u.enc(r.userHandle) : undefined } } } });
+  }
+  const maskEmail = (e) => { const [n, d] = String(e || '').split('@'); return d ? n.slice(0, 1) + '****@' + d : ''; };
   function paintTop() {
     const u = S.user; if (!u) return;
     $('#top-coins').textContent = '💎 ' + u.diamonds; $('#top-free').textContent = '🎁 Free';
@@ -103,6 +163,12 @@ const CN = (() => {
     }
   }
   document.addEventListener('click', (e) => { const g = e.target.closest('[data-go]'); if (g && S.user) { e.preventDefault(); go(g.dataset.go); } });
+  // [data-copy]: copy a user ID like "Shiva#4209"
+  document.addEventListener('click', async (e) => {
+    const c = e.target.closest('[data-copy]'); if (!c) return; e.preventDefault();
+    try { await navigator.clipboard.writeText(c.dataset.copy); toast('Copied ' + c.dataset.copy, 'success'); }
+    catch { prompt('Copy this ID:', c.dataset.copy); }
+  });
 
   // ---------- auth screen ----------
   // A random id for this browser. It survives logout, so admins can see when one device makes several accounts.
@@ -124,6 +190,8 @@ const CN = (() => {
     let mode = refCode ? 'register' : (wantGmail || lastEmail) ? 'gmail' : 'guest';
     let gPending = null; // first Gmail login: { credential, email } until the profile step is done
     let gInit = false;
+    let showEmail = false; // Gmail tab: the email + password form is behind a small link (the Google account popup comes first)
+    let fillEmail = lastEmail;
     const notice = sessionStorage.getItem('cn_msg'); sessionStorage.removeItem('cn_msg');
     const floaters = ['💬', '🎥', '❤️', '👋', '✨', '🎁', '💬', '🎥', '❤️', '😊', '✨', '👋'];
     box.innerHTML = `<div class="auth-bg" aria-hidden="true"><i class="orb o1"></i><i class="orb o2"></i><i class="orb o3"></i>${floaters.map((f, i) => `<span class="float f${i}">${f}</span>`).join('')}</div>
@@ -131,9 +199,15 @@ const CN = (() => {
         <img class="auth-logo" src="/img/logo.svg" alt="" width="120" height="120"><h1 class="auth-title">Connect<span>Now</span></h1><p class="auth-tag">Meet new people. Instantly.</p>
         ${notice ? `<p class="err center" role="alert">${esc(notice)}</p>` : ''}<div id="auth-body"></div></div>`;
     const host = $('#auth-body');
-    const finish = (r, email) => {
+    const enter = () => { box.hidden = true; box.innerHTML = ''; start(); };
+    const finish = async (r, email, extra, quick) => {
       localStorage.setItem('cn_token', r.token); if (email) localStorage.setItem('cn_last_email', email);
-      S.user = r.user; box.hidden = true; box.innerHTML = ''; start();
+      rememberAccount(r.user, r.guestKey, extra);
+      S.user = r.user;
+      // First login of this account on this device: offer screen lock for next time, inside the login card.
+      const row = accounts().find((x) => x.id === r.user.id) || {};
+      if (!quick && !row.pk && !row.pkAsked && await pkSupported()) return lockChoice(); // one-click "Continue as" goes straight Home
+      enter();
     };
     const profileHtml = `<label for="dn">Display name (not your email)</label><input id="dn" name="displayName" maxlength="20" autocomplete="nickname">
       <div class="row"><div><label for="ag">Age</label><input id="ag" name="age" type="number" min="18" max="99" inputmode="numeric"></div>
@@ -150,21 +224,35 @@ const CN = (() => {
           <form id="af" novalidate>${profileHtml}${adultHtml}${errHtml}<button class="btn block" id="abtn">Continue</button><button type="button" class="btn sec block mt" id="gcancel">Cancel</button></form>`;
       } else if (mode === 'guest') {
         form = `<form id="af" novalidate>${profileHtml}${adultHtml}${errHtml}<button class="btn block" id="abtn">Continue as Guest</button>
-          <p class="small muted center mt">A guest account cannot be recovered after logout. To keep it, add an email later in Profile.</p></form>`;
+          <p class="small muted center mt">Your guest account is remembered in this browser, so you can come back to it from this page.</p></form>`;
       } else if (mode === 'gmail') {
-        form = `<div id="gbtn" class="g-wrap"><p class="small muted center" id="gnote">Loading Gmail login…</p></div>
-          <div class="auth-or"><span>or log in with email</span></div>
-          <form id="af" novalidate><label for="em">Email</label><input id="em" name="email" type="email" autocomplete="email" value="${esc(lastEmail)}">${pwHtml('current-password')}${errHtml}<button class="btn block" id="abtn">Login</button></form>`;
+        form = `<button type="button" class="btn block pk-btn" id="pkgo" hidden>🔒 Screen lock</button>
+          <div id="gbtn" class="g-wrap"><p class="small muted center" id="gnote">Loading Gmail login…</p></div>
+          <p class="small muted center g-hint">Pick one of the Google accounts on this device. No password needed.</p>
+          <button type="button" class="auth-link" id="showem"${showEmail ? ' hidden' : ''}>Log in with email &amp; password instead</button>
+          <div id="embox"${showEmail ? '' : ' hidden'}><div class="auth-or"><span>email login</span></div>
+          <form id="af" novalidate><label for="em">Email</label><input id="em" name="email" type="email" autocomplete="email" value="${esc(fillEmail)}">${pwHtml('current-password')}${errHtml}<button class="btn block" id="abtn">Login</button></form></div>`;
       } else {
         form = `<form id="af" novalidate>${profileHtml}<label for="em">Email</label><input id="em" name="email" type="email" autocomplete="email">${pwHtml('new-password')}
           <p class="small muted">8+ characters with letters and numbers.</p><label for="rf">Referral code (optional)</label><input id="rf" name="ref" value="${esc(refCode)}" maxlength="12">
           ${adultHtml}${errHtml}<button class="btn block" id="abtn">Create account</button></form>`;
       }
-      host.innerHTML = (gPending ? '' : `<div class="seg auth-tabs" role="tablist">${tab('guest', 'Guest')}${tab('gmail', G_LOGO + '<span>Gmail</span>')}${tab('register', 'New account')}</div>`) + form;
+      const accs = gPending ? [] : accounts();
+      const accHtml = accs.length ? `<div class="acc-list"><p class="acc-h">Continue as</p>${accs.map((a) => `<div class="acc-row">
+          <button type="button" class="acc-go" data-acc="${a.id}"><span class="acc-av">${esc(a.avatar || '🙂')}</span><span class="acc-txt"><b>${esc(a.name)}</b>
+          <small>${a.kind === 'guest' ? 'Guest · #' + esc(a.tag || '') : (a.kind === 'google' ? G_LOGO : '✉️ ') + esc(maskEmail(a.email))}${a.pk ? ' · 🔐' : ''}</small></span><span class="acc-arrow">›</span></button>
+          <button type="button" class="acc-x" data-accx="${a.id}" aria-label="Remove ${esc(a.name)} from this device" title="Remove">✕</button></div>`).join('')}</div>
+          <div class="auth-or"><span>or use another account</span></div>` : '';
+      host.innerHTML = accHtml + (gPending ? '' : `<div class="seg auth-tabs" role="tablist">${tab('guest', 'Guest')}${tab('gmail', G_LOGO + '<span>Gmail</span>')}${tab('register', 'New account')}</div>`) + form;
+      $$('[data-acc]', host).forEach((b) => b.onclick = () => useAccount(accs.find((a) => a.id === +b.dataset.acc), b));
+      $$('[data-accx]', host).forEach((b) => b.onclick = () => removeAccount(accs.find((a) => a.id === +b.dataset.accx)));
+      const sem = $('#showem'); if (sem) sem.onclick = () => { showEmail = true; draw(); const em = $('#em'); (em.value ? $('#pw') : em).focus(); };
       $$('[data-m]', host).forEach((b) => b.onclick = () => {
         if (mode === 'gmail' && b.dataset.m !== 'gmail' && window.google && google.accounts) google.accounts.id.cancel(); // close One Tap when leaving the Gmail tab
-        mode = b.dataset.m; draw();
+        mode = b.dataset.m; showEmail = false; draw();
       });
+      const pkgo = $('#pkgo');
+      if (pkgo) { if (accounts().some((a) => a.pk)) pkSupported().then((ok) => { pkgo.hidden = !ok; }); pkgo.onclick = () => deviceLogin(pkgo); }
       const eye = $('.pw-eye', host);
       if (eye) eye.onclick = () => { const p = $('#pw'), show = p.type === 'password'; p.type = show ? 'text' : 'password'; eye.textContent = show ? '🙈' : '👁'; eye.setAttribute('aria-label', show ? 'Hide password' : 'Show password'); };
       const cancel = $('#gcancel'); if (cancel) cancel.onclick = () => { gPending = null; draw(); };
@@ -191,11 +279,19 @@ const CN = (() => {
       try {
         if (!S.cfg) S.cfg = await api('/config');
         const cid = S.cfg.googleClientId;
-        if (!cid) { if (note()) note().textContent = 'Gmail login is coming soon. Please log in with email for now.'; return; }
+        if (!cid) {
+          // Without the Google client id the account list cannot open. The email form stays behind its small link.
+          if (note()) note().textContent = 'Google account login is being set up. It will open here soon.';
+          const h = $('.g-hint'); if (h) h.hidden = true;
+          return;
+        }
         await loadScript('https://accounts.google.com/gsi/client');
         if (!gInit) {
+          // use_fedcm_for_button: "Continue with Google" opens the browser's own account dialog in the middle of the screen
+          // (the way big sites do it): pick an ID and you are in, without Google's extra "confirm it's you" page that showed a phone QR code.
+          // Browsers without it fall back to the Google popup window.
           google.accounts.id.initialize({ client_id: cid, callback: onGoogle, ux_mode: 'popup', auto_select: false,
-            cancel_on_tap_outside: true, use_fedcm_for_prompt: true, context: 'signin' });
+            cancel_on_tap_outside: true, use_fedcm_for_prompt: true, use_fedcm_for_button: true, button_auto_select: false, context: 'signin' });
           gInit = true;
         }
         const slot = $('#gbtn'); if (!slot || mode !== 'gmail') return;
@@ -203,15 +299,69 @@ const CN = (() => {
         google.accounts.id.renderButton(slot, { theme: 'filled_black', size: 'large', shape: 'pill', text: 'continue_with', width: Math.max(200, Math.min(slot.clientWidth || 320, 400)) });
         // One Tap: as soon as the Gmail tab opens, Google offers the accounts signed in on this device.
         // The "Continue with Google" button above stays as the fallback (Google may hide One Tap, e.g. after the user closes it).
-        google.accounts.id.prompt();
+        // No automatic One Tap corner popup: "Continue with Google" opens the Google window with every account on this device.
       } catch { if (note()) note().textContent = 'Gmail login could not load. Please log in with email.'; }
+    }
+    // "Continue as" row: guest → straight in with the device key; email → fill the email, ask the password; Google → the Google popup.
+    function lockChoice() {
+      flagAccount(S.user.id, { pkAsked: true });
+      host.innerHTML = `<div class="lock-choice"><div class="mx-lock-ic">🔒</div><h3>Next time, how do you want to log in?</h3>
+        <p class="small muted">Use this device's screen lock (PIN, fingerprint, face or Windows Hello). One tap, no password.</p>
+        <button type="button" class="btn block" id="lcon">🔒 Screen lock</button><button type="button" class="btn sec block mt" id="lcskip">Skip</button></div>`;
+      $('#lcskip').onclick = enter;
+      $('#lcon').onclick = () => busy($('#lcon'), async () => {
+        try { await passkeyRegister(); toast('Screen lock login is on for this device.', 'success'); enter(); }
+        catch (er) { if (!pkCancelled(er)) toast(er.message || 'Could not turn it on', 'error'); }
+      });
+    }
+    async function deviceLogin(btn) {
+      const run = async () => {
+        try {
+          const r = await passkeyLogin(null);
+          if (r) return finish(r, r.user.email, { pk: true });
+          accounts().forEach((x) => x.pk && flagAccount(x.id, { pk: false })); draw();
+          toast('Screen lock login is not set up on this device. Use Continue with Google.', 'error');
+        }
+        catch (er) { if (!pkCancelled(er)) toast(er.message || 'Device login failed', 'error'); }
+      };
+      return btn ? busy(btn, run) : run();
+    }
+    async function useAccount(a, btn) {
+      if (!a) return;
+      if (a.pk) {
+        let r = null;
+        try { r = await passkeyLogin(a.id); }
+        catch (er) { if (pkCancelled(er)) return toast('Cancelled. Tap the account to try again.'); return toast(er.message, 'error'); }
+        if (r) return finish(r, r.user.email, { pk: true });
+        flagAccount(a.id, { pk: false }); a.pk = false; // no device lock on the server any more: fall back below
+      }
+      // One click: the device key opens the account straight away (guest or Gmail).
+      if (a.key) {
+        return busy(btn, async () => {
+          try { finish(await api('/auth/device-resume', { method: 'POST', body: { id: a.id, key: a.key, deviceId: deviceId() } }), null, null, true); }
+          catch (er) {
+            toast(er.message, 'error');
+            if (er.status === 401) { if (a.kind === 'guest') forgetAccount(a.id); else flagAccount(a.id, { key: undefined }); draw(); }
+          }
+        });
+      }
+      if (a.kind === 'guest') { toast('This guest account was not saved on this device.', 'error'); forgetAccount(a.id); return draw(); }
+      mode = 'gmail'; showEmail = a.kind === 'email'; fillEmail = a.email || ''; draw();
+      if (showEmail) $('#pw').focus();
+      else toast('Tap "Continue with Google" and choose ' + maskEmail(a.email));
+    }
+    async function removeAccount(a) {
+      if (!a) return;
+      if (a.kind === 'guest' && !confirm(`Remove guest "${a.name}" from this device?\n\nA guest account has no email or password, so it can NEVER be opened again.`)) return;
+      if (a.key) api('/auth/device-forget', { method: 'POST', body: { id: a.id, key: a.key } }).catch(() => {});
+      forgetAccount(a.id); draw();
     }
     async function onGoogle(resp) {
       try {
         const r = await api('/auth/google', { method: 'POST', body: { credential: resp.credential, deviceId: deviceId(), ...(refCode ? { ref: refCode } : {}) } });
         if (r.needsProfile) { gPending = { credential: resp.credential, email: r.email }; draw(); return; }
         finish(r, r.user.email);
-      } catch (er) { const err = $('#aerr'); if (err) err.textContent = er.message; else toast(er.message, 'error'); }
+      } catch (er) { const err = $('#aerr'); if (err && err.offsetParent) err.textContent = er.message; else toast(er.message, 'error'); }
     }
     draw();
   }
@@ -319,7 +469,8 @@ const CN = (() => {
       <div class="row"><div><label for="lg">Language</label><select id="lg" name="language"><option value="">Choose…</option>${(S.cfg.languages || []).map((l) => `<option ${l === u.language ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
       <div><label for="ct">Country</label><select id="ct" name="country"><option value="">Choose…</option>${Object.entries(S.cfg.countries || {}).map(([k, n]) => `<option value="${k}" ${k === u.country ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div></div>
       <p class="small muted">Language and country are shown on your live card.</p>
-      <p class="small muted">Your name is shown as <b>${esc(u.displayName)} #${esc(u.tag)}</b>. Your email is never shown to others.</p><button class="btn block">Save profile</button></form>
+      <div class="id-box"><span>My ID</span><b>${esc(u.displayName)}#${esc(u.tag)}</b><button type="button" class="btn sm sec fit" data-copy="${esc(u.displayName)}#${esc(u.tag)}">📋 Copy</button></div>
+      <p class="small muted">Many people can have the same name. Share your ID so friends find exactly you (Friends → Find people). Your email is never shown to others.</p><button class="btn block">Save profile</button></form>
       ${u.isGuest ? `<form class="card" id="up" novalidate><h3>Save my account</h3><p class="small muted">Add an email + password to keep this account and protect it across devices.</p><label for="e2">Email</label><input id="e2" name="email" type="email"><label for="p2">Password</label><input id="p2" name="password" type="password"><button class="btn block mt">Save</button></form>` : `<div class="card small muted">Signed in as ${esc(u.email)}</div>`}
       <div class="card"><h3>Blocked people</h3>${blocks.length ? blocks.map((b) => `<div class="item row"><span class="av fit">${esc(b.avatar)}</span><span>${esc(b.displayName)} #${esc(b.tag)}</span><button class="btn sm sec fit" data-unb="${b.id}">Unblock</button></div>`).join('') : '<p class="muted small">You have not blocked anyone.</p>'}</div>
       <div class="card"><h3>More</h3><div class="profile-links">
@@ -329,12 +480,19 @@ const CN = (() => {
         <button data-go="help"><span>❓</span>Help &amp; support</button></div></div>
       <div class="card"><button class="btn sec block" id="inst">📲 Install app on this phone</button><p class="small muted" id="insthelp"></p>
       <p class="small"><a href="/guidelines.html" target="_blank">Community Guidelines</a> · <a href="/privacy.html" target="_blank">Privacy</a> · <a href="/terms.html" target="_blank">Terms</a> · <a href="/about.html" target="_blank">About / Contact</a></p>
-      <button class="btn sec block" id="lo">Logout</button><button class="btn danger block mt" id="del">Delete my account</button></div>`;
+      <button class="btn sec block" id="pkon" hidden>🔐 Fingerprint / PIN login on this device</button>
+      <button class="btn sec block mt" id="lo">Logout</button><button class="btn danger block mt" id="del">Delete my account</button></div>`;
     $('#pf').onsubmit = (e) => { e.preventDefault(); const f = e.target; busy(f.querySelector('button'), async () => { await api('/me', { method: 'PUT', body: { avatar: f.elements.avatar.value, displayName: f.elements.displayName.value, age: f.elements.age.value, gender: f.elements.gender.value, language: f.elements.language.value, country: f.elements.country.value } }); await refresh(); toast('Profile saved', 'success'); }); };
     const up = $('#up'); if (up) up.onsubmit = (e) => { e.preventDefault(); busy(up.querySelector('button'), async () => { const r = await api('/auth/upgrade', { method: 'POST', body: { email: up.elements.email.value, password: up.elements.password.value } }); localStorage.setItem('cn_token', r.token); toast('Account saved!', 'success'); go('me'); }); };
     $$('[data-unb]', v).forEach((b) => b.onclick = () => busy(b, async () => { await api('/blocks/' + b.dataset.unb, { method: 'DELETE' }); go('me'); }));
+    pkSupported().then((ok) => { const b = $('#pkon'); if (!b) return; const row = accounts().find((x) => x.id === u.id) || {}; b.hidden = !ok;
+      if (row.pk) b.textContent = '🔐 Screen lock login is on · set it up again'; }); // set up again: e.g. it was saved on a phone, not this PC
+    $('#pkon').onclick = () => busy($('#pkon'), async () => {
+      try { await passkeyRegister(); toast('Done! Next time just use your fingerprint / PIN.', 'success'); go('me'); }
+      catch (er) { if (!pkCancelled(er)) toast(er.message, 'error'); }
+    });
     $('#lo').onclick = () => {
-      if (u.isGuest && !confirm('You are using a Guest account. After logout you cannot log back in to it. To keep it, add an email above first.\n\nLogout anyway?')) return;
+      if (u.isGuest && !confirm('You are using a Guest account. You can open it again from the login page, but only in this browser on this device (not after clearing browser data).\n\nLogout?')) return;
       logout();
     };
     $('#del').onclick = () => busy($('#del'), async () => {
@@ -342,6 +500,7 @@ const CN = (() => {
       const body = u.hasPassword ? { password: prompt('Enter your password to confirm:') || '' } : {};
       await api('/me', { method: 'DELETE', body });
       if (localStorage.getItem('cn_last_email') === u.email) localStorage.removeItem('cn_last_email');
+      forgetAccount(u.id);
       logout('Your account was deleted.');
     });
     $('#inst').onclick = async () => {
@@ -399,7 +558,7 @@ const CN = (() => {
       }[r.relation] || '';
       v.innerHTML = `<div class="up">${backBtn()}
         <div class="card up-card"><div class="up-av">${esc(u.avatar)}${u.online ? '<i class="up-on" title="Online"></i>' : ''}</div>
-          <h2>${esc(u.displayName)} <small>#${esc(u.tag)}</small></h2>
+          <h2>${esc(u.displayName)} <small>#${esc(u.tag)}</small> <button type="button" class="id-copy" data-copy="${esc(u.displayName)}#${esc(u.tag)}" aria-label="Copy ID" title="Copy ID">📋</button></h2>
           <p class="muted small">${u.online ? '<span class="ok">● Online now</span>' : 'Offline'}</p>
           <div class="up-stats"><div><b>★ ${u.level}</b><span>Level</span></div><div><b>${r.friends}</b><span>Friends</span></div><div><b>${lang}</b><span>Language</span></div><div><b>${country}</b><span>Country</span></div></div>
           ${self ? '<button class="btn block" data-go="me">Edit my profile</button>' : r.blocked
@@ -421,15 +580,53 @@ const CN = (() => {
   };
 
   // ---------- my friends + requests ----------
-  screens.friends = async (v) => {
+  // "2h ago" for last seen (server times are UTC "YYYY-MM-DD HH:MM:SS")
+  const ago = (s) => {
+    const t = Date.parse(String(s || '').replace(' ', 'T') + 'Z'); if (!t) return 'offline';
+    const m = Math.max(0, Math.round((Date.now() - t) / 60000));
+    return m < 2 ? 'just now' : m < 60 ? m + 'm ago' : m < 1440 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago';
+  };
+  screens.friends = async (v, params) => {
+    let fq = (params && params.q) || '', fOffset = 0, fTimer = null, fSeq = 0;
+    const findRow = (u) => {
+      const btn = { none: `<button class="btn sm fit" data-add="${u.id}">➕ Add</button>`, sent: '<span class="small muted">⏳ Requested</span>',
+        received: `<button class="btn sm fit" data-add="${u.id}">✔ Accept</button>`, friends: '<span class="small ok">✓ Friends</span>' }[u.relation] || '';
+      const bits = [u.online ? '<span class="ok">● online</span>' : `<span>${ago(u.lastSeen)}</span>`, `★ Lv ${u.level}`];
+      if (u.country) bits.push(FLAG(u.country));
+      if (u.mutual) bits.push(`👥 ${u.mutual} mutual`);
+      return `<div class="item fr-row"><button class="fr-who" data-u="${u.id}"><span class="av fit">${esc(u.avatar)}</span><span><b>${esc(u.displayName)}</b> <small class="muted">#${esc(u.tag)}</small><br><small class="muted fr-bits">${bits.join(' · ')}</small></span></button>${btn}</div>`;
+    };
+    async function find(more) {
+      const box = $('#fres'); if (!box) return;
+      const needle = fq.trim(); const seq = ++fSeq;
+      if (!more) fOffset = 0;
+      if ([...needle.replace(/^[@#]/, '')].length < 2 && !/#\d/.test(needle)) { box.innerHTML = '<p class="muted small">Type a name, or a full ID like <b>Shiva#4209</b> to find one exact person.</p>'; return; }
+      if (!more) box.innerHTML = '<p class="muted small">Searching…</p>';
+      try {
+        const r = await api('/users/search?q=' + encodeURIComponent(needle) + '&offset=' + fOffset);
+        if (seq !== fSeq) return; // a newer search started
+        const html = r.users.map(findRow).join('');
+        const old = more ? box.innerHTML.replace(/<button[^>]*id="fmore"[^>]*>.*?<\/button>/, '') : '';
+        box.innerHTML = (old + html) || '<p class="muted small">No one found. Check the spelling, or ask for their ID (Name#1234).</p>';
+        if (r.more) box.insertAdjacentHTML('beforeend', '<button type="button" class="btn sec block mt" id="fmore">Load more</button>');
+        fOffset += r.users.length;
+      } catch (e) { if (seq === fSeq) box.innerHTML = `<p class="err small">${esc(e.message)}</p>`; }
+    }
     const draw = async () => {
       const r = await api('/friends');
       const row = (u, btns) => `<div class="item fr-row"><button class="fr-who" data-u="${u.id}"><span class="av fit">${esc(u.avatar)}</span><span><b>${esc(u.displayName)}</b> <small class="muted">#${esc(u.tag)}</small><br><small class="muted">★ Lv ${u.level}</small></span></button>${btns}</div>`;
       v.innerHTML = `<div class="up">${backBtn()}<h2>Friends</h2>
+        <div class="card"><h3>🔎 Find people</h3><input type="search" id="fq" placeholder="Name or ID (e.g. Shiva#4209)" autocomplete="off" aria-label="Find people by name or ID" value="${esc(fq)}"><div id="fres" class="mt"></div></div>
         <div class="card"><h3>Friend requests ${r.requests.length ? `<span class="pill">${r.requests.length}</span>` : ''}</h3>${r.requests.length ? r.requests.map((u) => row(u, `<button class="btn sm fit" data-acc="${u.id}">Accept</button><button class="btn sm sec fit" data-dec="${u.id}">Decline</button>`)).join('') : '<p class="muted small">No new requests.</p>'}</div>
         <div class="card"><h3>My friends (${r.friends.length})</h3>${r.friends.length ? r.friends.map((u) => row(u, '')).join('') : '<p class="muted small">No friends yet. Open someone\'s profile in the Community and tap Add friend.</p>'}</div></div>`;
       wireBack();
-      $$('[data-u]', v).forEach((b) => b.onclick = () => go('user', { id: +b.dataset.u }));
+      v.onclick = (e) => {
+        const u = e.target.closest('[data-u]'); if (u) return go('user', { id: +u.dataset.u });
+        const a = e.target.closest('[data-add]'); if (a) return busy(a, async () => { await api('/friends/' + a.dataset.add, { method: 'POST' }); toast('Done', 'success'); await draw(); });
+        if (e.target.closest('#fmore')) find(true);
+      };
+      $('#fq').oninput = (e) => { fq = e.target.value; clearTimeout(fTimer); fTimer = setTimeout(() => find(false), 300); };
+      find(false);
       $$('[data-acc]', v).forEach((b) => b.onclick = () => busy(b, async () => { await api('/friends/' + b.dataset.acc, { method: 'POST' }); toast('You are now friends!', 'success'); await draw(); }));
       $$('[data-dec]', v).forEach((b) => b.onclick = () => busy(b, async () => { await api('/friends/' + b.dataset.dec, { method: 'DELETE' }); await draw(); }));
     };
@@ -443,6 +640,10 @@ const CN = (() => {
     $('#auth').hidden = true; $('#app-shell').hidden = false;
     try { S.cfg = await api('/config'); await refresh(); await connectSocket(); }
     catch (e) { toast(e.message, 'error'); }
+    // One-click "Continue as" after logout: this device gets its own key (guest and Gmail accounts, not staff).
+    if (S.user && S.user.role === 'user' && !(accounts().find((x) => x.id === S.user.id) || {}).key) {
+      api('/auth/device-key', { method: 'POST', body: {} }).then((r) => rememberAccount(S.user, r.guestKey)).catch(() => {});
+    }
     // A group invite link looks like /app.html?g=<code>: open that group (after login if needed).
     const invite = new URLSearchParams(location.search).get('g');
     if (invite) { history.replaceState(null, '', location.pathname + '#/group'); return go('group', { slug: invite }); }

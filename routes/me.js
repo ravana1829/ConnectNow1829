@@ -46,10 +46,12 @@ router.delete('/me', (req, res) => {
   for (const g of db.prepare('SELECT * FROM groups WHERE owner_id=?').all(u.id)) deleteGroup(req.app.get('rt'), g); // groups the user made go too
   require('../lib/media').deleteUserMedia(u.id); // their chat photos / videos
   db.transaction(() => {
-    db.prepare(`UPDATE users SET deleted=1, deleted_at=datetime('now'), email=NULL, password_hash=NULL, google_sub=NULL, display_name='Deleted user',
+    db.prepare(`UPDATE users SET deleted=1, deleted_at=datetime('now'), email=NULL, password_hash=NULL, google_sub=NULL, guest_key_hash=NULL, guest_key_at=NULL, display_name='Deleted user',
       avatar='👤', age=NULL, gender='hidden', ref_code=NULL, referred_by=NULL, ref_paid=0 WHERE id=?`).run(u.id);
     db.prepare('UPDATE posts SET hidden=1 WHERE user_id=?').run(u.id);
     db.prepare('DELETE FROM group_messages WHERE user_id=?').run(u.id);
+    db.prepare('DELETE FROM passkeys WHERE user_id=?').run(u.id);
+    db.prepare('DELETE FROM device_keys WHERE user_id=?').run(u.id);
     db.prepare('DELETE FROM blocks WHERE user_id=? OR blocked_id=?').run(u.id, u.id);
     db.prepare('DELETE FROM friends WHERE user_id=? OR friend_id=?').run(u.id, u.id);
     db.prepare("UPDATE reports SET evidence=NULL, evidence_deleted_at=datetime('now') WHERE reporter_id=? OR target_id=?").run(u.id, u.id);
@@ -203,6 +205,44 @@ function visibleUser(me, id) {
 }
 const friendIds = (me) => db.prepare(`SELECT CASE WHEN user_id=? THEN friend_id ELSE user_id END id FROM friends
   WHERE status='accepted' AND (user_id=? OR friend_id=?)`).all(me, me, me).map((r) => r.id);
+
+// ---- Find people (Friends page): many users share a name, so the tag (#4209) picks the exact person ----
+// q: "shiva" (name), "shiva#4209" / "shiva #42" (name + tag), "#4209" or "4209" (tag). Best matches first:
+// friends, online, mutual friends, exact name, same country, same language, then A–Z.
+const searchLimiter = rateLimit({ windowMs: 60e3, limit: 60, message: { error: 'Searching too fast. Please wait a moment.' }, keyGenerator: (req) => 'u' + req.user.id, validate: false });
+router.get('/users/search', searchLimiter, (req, res) => {
+  const me = req.user.id, rt = req.app.get('rt');
+  const q = clean(req.query.q, 30).replace(/^@/, '').trim();
+  const offset = Math.max(0, Math.min(200, parseInt(req.query.offset) || 0)), PAGE_SIZE = 20;
+  const like = (s) => s.replace(/[\\%_]/g, (c) => '\\' + c);
+  let where, args;
+  const withTag = q.match(/^(.*?)\s*#\s*(\d{1,4})$/);
+  if (withTag) { where = "display_name LIKE ? ESCAPE '\\' AND tag LIKE ?"; args = [like(withTag[1].trim()) + '%', withTag[2] + '%']; }
+  else if (/^\d{4}$/.test(q)) { where = "(tag = ? OR display_name LIKE ? ESCAPE '\\')"; args = [q, '%' + like(q) + '%']; }
+  else if ([...q].length >= 2) { where = "display_name LIKE ? ESCAPE '\\'"; args = ['%' + like(q) + '%']; }
+  else return res.json({ users: [], more: false });
+  const rows = db.prepare(`SELECT * FROM users WHERE ${where} AND id != ? AND deleted = 0 AND banned = 0 AND role = 'user'
+    AND id NOT IN (SELECT blocked_id FROM blocks WHERE user_id = ?) AND id NOT IN (SELECT user_id FROM blocks WHERE blocked_id = ?) LIMIT 400`).all(...args, me, me, me);
+  const mine = new Set(friendIds(me)), meU = req.user, online = new Set(rt.onlineIds());
+  const pend = new Map(db.prepare("SELECT user_id, friend_id FROM friends WHERE status='pending' AND (user_id=? OR friend_id=?)").all(me, me)
+    .map((r) => (r.user_id === me ? [r.friend_id, 'sent'] : [r.user_id, 'received'])));
+  // mutual friends: one query over my friends' friendships
+  const mutual = new Map();
+  if (mine.size) {
+    const list = [...mine].join(',');
+    for (const r of db.prepare(`SELECT user_id a, friend_id b FROM friends WHERE status='accepted' AND (user_id IN (${list}) OR friend_id IN (${list}))`).all()) {
+      for (const [x, y] of [[r.a, r.b], [r.b, r.a]]) if (mine.has(x) && y !== me) mutual.set(y, (mutual.get(y) || 0) + 1);
+    }
+  }
+  const nameQ = (withTag ? withTag[1] : q).trim().toLowerCase();
+  const scored = rows.map((u) => ({ u, friend: mine.has(u.id) ? 1 : 0, on: online.has(u.id) ? 1 : 0, mu: mutual.get(u.id) || 0,
+    exact: u.display_name.toLowerCase() === nameQ ? 1 : 0, cc: meU.country && u.country === meU.country ? 1 : 0, lang: meU.language && u.language === meU.language ? 1 : 0 }));
+  scored.sort((a, b) => b.friend - a.friend || b.on - a.on || b.mu - a.mu || b.exact - a.exact || b.cc - a.cc || b.lang - a.lang
+    || a.u.display_name.localeCompare(b.u.display_name, undefined, { sensitivity: 'base' }) || String(a.u.tag).localeCompare(String(b.u.tag)));
+  const page = scored.slice(offset, offset + PAGE_SIZE).map((s) => ({ ...publicUser(s.u), online: !!s.on, lastSeen: s.u.last_seen || null,
+    mutual: s.mu, relation: s.friend ? 'friends' : pend.get(s.u.id) || 'none' }));
+  res.json({ users: page, more: scored.length > offset + PAGE_SIZE });
+});
 
 router.get('/users/:id', (req, res) => {
   const me = req.user.id, u = visibleUser(me, parseInt(req.params.id));

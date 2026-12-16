@@ -275,22 +275,30 @@
     const userRow = (m, extra) => `<div class="cm-u${extra || ''}"><button class="cm-who" data-u="${m.id}"><span class="cm-av">${esc(m.avatar)}</span><span class="cm-nm"><b>${esc(m.displayName)}${extra ? ' <em>(You)</em>' : ''}</b><small>#${esc(m.tag)} · ★ Lv ${m.level}</small></span></button>`;
     function drawList() {
       $('#cnt').textContent = count;
-      const needle = q.toLowerCase();
+      // "shiva", "4209", "#4209" or "shiva#4209" (name + tag = one exact person)
+      const needle = q.toLowerCase().replace(/^@/, ''), nt = needle.match(/^(.*?)\s*#\s*(\d{1,4})$/);
+      const hit = (m) => {
+        const nm = m.displayName.toLowerCase(), tg = String(m.tag);
+        if (nt) return nm.startsWith(nt[1].trim()) && tg.startsWith(nt[2]);
+        return nm.includes(needle) || tg.includes(needle);
+      };
       const others = members.filter((m) => m.id !== me.id)
         .filter((m) => tab === 'people' || friendIds.has(m.id))
         .filter((m) => gender === 'all' || m.gender === gender)
-        .filter((m) => !needle || m.displayName.toLowerCase().includes(needle) || String(m.tag).toLowerCase().includes(needle))
+        .filter((m) => !needle || hit(m))
         .sort((a, b) => (b.live - a.live) || a.displayName.localeCompare(b.displayName, undefined, { sensitivity: 'base' }));
       const meLabel = !mine ? 'Go live in the community' : mine.cam ? 'Turn camera off' : 'Turn camera on';
       $('#list').innerHTML = userRow(me, ' cm-me') + camBtn('id="mycam"', mine && mine.cam, meLabel) + '</div>' +
         (others.length ? others.map((m) => userRow(m) + (m.live ? camBtn(`data-w="${m.id}"`, m.cam, `Watch ${esc(m.displayName)}'s live`) : '') + (cur.mine && !cur.main ? `<button class="cm-kick" data-kick="${m.id}" aria-label="Remove ${esc(m.displayName)} from this group" title="Remove from group">✕</button>` : '') + '</div>').join('')
-          : `<p class="cm-empty">${tab === 'friends' ? 'None of your friends are here right now.' : needle || gender !== 'all' ? 'No one matches.' : 'Nobody else is here yet.'}</p>`);
+          : `<p class="cm-empty">${tab === 'friends' ? 'None of your friends are here right now.' : needle || gender !== 'all' ? 'No one here matches.' : 'Nobody else is here yet.'}</p>`)
+        + (needle ? `<button type="button" class="cm-findall" data-findall>🔎 Search everyone for “${esc(q)}”</button>` : '');
     }
     $('#list').onclick = (e) => {
       const w = e.target.closest('[data-w]'); if (w) return busy(w, () => watch(+w.dataset.w));
       const k = e.target.closest('[data-kick]');
       if (k) { const m = members.find((x) => x.id === +k.dataset.kick); if (m && confirm(`Remove ${m.displayName} from ${cur.name}? They cannot join this group again.`)) busy(k, async () => { const x = await emit('group:kick', { userId: m.id }); x.error ? toast(x.error, 'error') : toast('Removed', 'success'); }); return; }
       if (e.target.closest('#mycam')) return busy($('#mycam'), toggleMyCam);
+      if (e.target.closest('[data-findall]')) { if (mine && !confirm('Leaving ends your live. Continue?')) return; return go('friends', { q }); }
       const u = e.target.closest('[data-u]'); if (u) openProfile(+u.dataset.u);
     };
     $$('[data-tab]', v).forEach((b) => b.onclick = () => { tab = b.dataset.tab; $$('[data-tab]', v).forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', x === b); }); drawList(); });

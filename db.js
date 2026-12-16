@@ -64,6 +64,18 @@ CREATE TABLE IF NOT EXISTS payment_events(
 if (!userColumns.includes('language')) db.exec('ALTER TABLE users ADD COLUMN language TEXT');
 if (!userColumns.includes('country')) db.exec('ALTER TABLE users ADD COLUMN country TEXT');
 if (!userColumns.includes('google_sub')) db.exec('ALTER TABLE users ADD COLUMN google_sub TEXT');
+// Guest "Continue as" on the same device: only a hash of the browser's secret key is stored, plus when it was last used.
+if (!userColumns.includes('guest_key_hash')) db.exec('ALTER TABLE users ADD COLUMN guest_key_hash TEXT');
+if (!userColumns.includes('guest_key_at')) db.exec('ALTER TABLE users ADD COLUMN guest_key_at TEXT');
+// Passkeys: log in with the device's own lock (fingerprint, face, PIN, Windows Hello). Only the public key is stored here.
+db.exec(`CREATE TABLE IF NOT EXISTS passkeys(id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, public_key BLOB NOT NULL, counter INTEGER NOT NULL DEFAULT 0,
+  transports TEXT, created_at TEXT DEFAULT (datetime('now')), last_used TEXT)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_passkeys_user ON passkeys(user_id)');
+// "Continue as" one-click login on a device (guest and Gmail accounts, never staff): the browser keeps a random key,
+// the server only its SHA-256 hash. One row per device; unused for 90 days → it stops working.
+db.exec(`CREATE TABLE IF NOT EXISTS device_keys(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, key_hash TEXT NOT NULL UNIQUE,
+  created_at TEXT DEFAULT (datetime('now')), last_used TEXT DEFAULT (datetime('now')))`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_device_keys_user ON device_keys(user_id)');
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub)');
 
 // Login history per device, so moderators can see several accounts made on one device.

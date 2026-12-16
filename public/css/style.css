@@ -772,3 +772,35 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 .mx-lock-card h3{margin:0 0 8px;font-size:1.15rem}
 .mx-lock-card p{margin:0 0 16px;color:var(--muted,#94a3b8);font-size:.92rem;line-height:1.45}
 .mx-lock-card p.mx-lock-warn{margin-top:-6px;padding:8px 10px;border-radius:10px;background:rgba(251,191,36,.1);color:#fbbf24;font-size:.82rem}
+
+/* Login: "Continue as" accounts saved on this device */
+.acc-list{display:flex;flex-direction:column;gap:8px;margin-bottom:4px}
+.acc-h{margin:0 0 2px;font-size:.8rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted,#94a3b8)}
+.acc-row{display:flex;align-items:stretch;gap:6px}
+.acc-go{flex:1;min-width:0;display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:14px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04);color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background .15s,border-color .15s}
+.acc-go:hover,.acc-go:focus-visible{background:rgba(45,212,191,.08);border-color:rgba(45,212,191,.45)}
+.acc-av{width:40px;height:40px;flex:none;border-radius:50%;display:grid;place-items:center;font-size:20px;background:rgba(255,255,255,.07)}
+.acc-txt{flex:1;min-width:0;display:flex;flex-direction:column}
+.acc-txt b,.acc-txt small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acc-txt small{display:flex;align-items:center;gap:5px;color:var(--muted,#94a3b8);font-size:.8rem}
+.acc-txt small .g-logo{width:13px;height:13px;flex:none}
+.acc-arrow{font-size:1.4rem;color:var(--muted,#94a3b8)}
+.acc-x{width:38px;flex:none;border-radius:12px;border:1px solid rgba(255,255,255,.08);background:transparent;color:var(--muted,#94a3b8);cursor:pointer}
+.acc-x:hover{color:#f87171;border-color:rgba(248,113,113,.4)}
+.auth-link{display:block;margin:12px auto 0;padding:6px;border:0;background:none;color:var(--muted,#94a3b8);font:inherit;font-size:.85rem;text-decoration:underline;cursor:pointer}
+.auth-link:hover{color:#fff}
+.g-hint{margin:10px 0 0}
+.pk-btn{margin-bottom:14px}
+.lock-choice{text-align:center;padding:6px 0}
+.lock-choice h3{margin:0 0 6px;font-size:1.1rem}
+.lock-choice p{margin:0 0 16px}
+
+/* User ID (Name#1234) + Find people */
+.id-box{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0 6px;padding:10px 12px;border-radius:12px;background:rgba(45,212,191,.08);border:1px solid rgba(45,212,191,.25)}
+.id-box span{font-size:.8rem;color:var(--muted,#94a3b8);text-transform:uppercase;letter-spacing:.04em}
+.id-box b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.id-copy{border:0;background:none;font-size:1rem;cursor:pointer;padding:2px 4px;border-radius:8px;vertical-align:middle}
+.id-copy:hover{background:rgba(255,255,255,.08)}
+.fr-bits{display:inline-block;margin-top:2px}
+.cm-findall{display:block;width:100%;margin-top:8px;padding:9px 10px;border-radius:10px;border:1px dashed rgba(255,255,255,.2);background:transparent;color:var(--muted,#94a3b8);font:inherit;font-size:.85rem;cursor:pointer;text-align:left}
+.cm-findall:hover{color:#fff;border-color:rgba(45,212,191,.5)}

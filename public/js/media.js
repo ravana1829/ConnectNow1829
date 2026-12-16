@@ -115,7 +115,7 @@
     const box = document.createElement('div'); box.className = 'mx-lock'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true');
     box.innerHTML = `<div class="mx-lock-card"><div class="mx-lock-ic">🔒</div><h3>Unlock emoji, GIFs, photos &amp; videos</h3>
       <p>Log in with Gmail to use emoji, GIFs, photos, videos and the camera in every chat, free.</p>
-      ${guest ? '<p class="mx-lock-warn">You will be logged out of this Guest account. Guest accounts cannot be opened again.</p>' : ''}
+      ${guest ? '<p class="mx-lock-warn">Your Guest account stays saved in this browser. You can come back to it any time from the login page.</p>' : ''}
       <button type="button" class="btn block" data-l="go">Login with Gmail</button><button type="button" class="btn sec block mt" data-l="no">Not now</button></div>`;
     const close = () => { box.remove(); document.removeEventListener('keydown', onKey); };
     const onKey = (e) => { if (e.key === 'Escape') close(); };

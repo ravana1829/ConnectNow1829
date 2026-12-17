@@ -50,21 +50,23 @@
     if (err && err.name === 'LeftPage') return;
     document.querySelectorAll('.cam-off').forEach((x) => x.remove());
     const why = await camReason(err), phone = isPhone();
-    const again = sessionStorage.getItem('cn_cam_retry'); sessionStorage.removeItem('cn_cam_retry'); // came back from "Try again"
+    const again = false;
     const ol = (items) => '<ol class="cam-steps">' + items.map((x) => '<li>' + x + '</li>').join('') + '</ol>';
     const siteSteps = phone
       ? ol(['Tap the <b>🔒</b> (or <b>⋮</b> → <b>ⓘ</b>) next to the website address', '<b>Permissions</b> → <b>Camera</b> → <b>Allow</b>', '<b>Microphone</b> → <b>Allow</b>', 'Come back and press <b>Try again</b>'])
       : ol(['Click the <b>🔒</b> icon next to the website address', '<b>Camera</b> → <b>Allow</b>', '<b>Microphone</b> → <b>Allow</b>', 'Press <b>Try again</b> below']);
-    const phoneSteps = ol(['Open your phone <b>Settings</b>', '<b>Apps</b> → <b>Chrome</b> (or the browser you use)', '<b>Permissions</b> → <b>Camera</b> → <b>Allow</b>', '<b>Microphone</b> → <b>Allow</b>', 'Come back and press <b>Try again</b>']);
+    const phoneSteps = ol(['In Chrome: <b>⋮</b> → <b>Settings</b> → <b>Site settings</b> → <b>All sites</b> → <b>' + location.hostname + '</b> → <b>Clear &amp; reset</b>',
+      'Phone <b>Settings</b> → <b>Apps</b> → <b>Chrome</b> → <b>Permissions</b> → <b>Camera</b> and <b>Microphone</b> → <b>Allow</b>', 'Come back and press <b>Try again</b>']);
     const T = {
       blocked: { ic: '🔒', h: 'Camera &amp; microphone are blocked', p: 'Your browser blocked them for this website, so it cannot ask again. To turn them on:', more: siteSteps, retry: true },
-      phone: { ic: '📱', h: 'Your phone turned the camera off', p: 'Your phone does not let the browser use the camera / microphone. To turn them on:', more: phoneSteps + '<p class="cam-note">If it is already on, also check the website: ' + (phone ? 'tap the <b>🔒</b> → <b>Permissions</b> → <b>Allow</b>.' : 'click the <b>🔒</b> → <b>Allow</b>.') + '</p>', retry: true },
+      phone: { ic: '📱', h: 'Your browser did not ask', p: 'Your browser or phone refused the camera without asking (this happens after saying “No” a few times). To fix it:', more: phoneSteps, retry: true },
       inapp: { ic: '🌐', h: 'Open ConnectNow in your browser', p: 'You opened ConnectNow inside another app (WhatsApp, Instagram, Facebook…). These apps do not allow the camera.', more: ol(['Tap <b>⋮</b> (or <b>…</b>) at the top', 'Choose <b>Open in Chrome</b> / <b>Open in browser</b>']) + '<button type="button" class="btn sec block" data-copylink>📋 Copy the website link</button>' },
       insecure: { ic: '🔐', h: 'Use the secure website', p: 'The camera only works on the secure (https) website.', more: '<a class="btn block" href="' + PUBLIC_SITE + '/app.html#/' + (route || 'home') + '">Open ' + PUBLIC_SITE.replace('https://', '') + '</a>' },
       busy: { ic: '📷', h: 'The camera is busy', p: 'Another app or browser tab is using the camera. Close it (camera app, video call, other tab), then try again.', retry: true },
       none: { ic: '📷', h: 'No camera found', p: 'This device has no camera or microphone we can use. Connect one and try again.', retry: true },
       dismissed: { ic: '📷', h: 'Camera &amp; microphone are off', p: 'Video chat and lives need your camera and microphone. Next time your browser asks, press <b>Allow</b>.' },
     }[why];
+    if (arguments[1] && arguments[1].textOnly) return { T, why };
     const showRetry = T.retry && retry;
     if (home) { go('home'); await new Promise((ok) => setTimeout(ok, 400)); } // go Home first, then show the message on top
     const box = document.createElement('div'); box.className = 'mx-lock cam-off'; box.dataset.why = why; box.setAttribute('role', 'alertdialog'); box.setAttribute('aria-modal', 'true');
@@ -84,8 +86,6 @@
       rb.disabled = true; rb.textContent = 'Checking…'; // check the camera really works now, then go back where they wanted to be
       try { stopStream(await navigator.mediaDevices.getUserMedia({ video: true, audio: true })); close(); retry(); }
       catch {
-        // Some browsers use a changed setting only after a reload: reload on that page (a page with a route only).
-        if (route) { sessionStorage.setItem('cn_cam_retry', '1'); location.hash = '#/' + route; location.reload(); return; }
         rb.disabled = false; rb.textContent = '✅ I turned it on · Try again';
         const er = box.querySelector('[data-err]'); er.hidden = false; er.textContent = '❌ Still not working. Please do the steps above first.';
       }
@@ -102,6 +102,48 @@
     const t0 = Date.now();
     try { return await getCamera(hint); } catch (e) { try { e.fast = Date.now() - t0 < 700; } catch { /* read-only */ } throw e; }
     finally { if (hintEl) hintEl.remove(); }
+  }
+  // Video / live pages: get the camera. If the browser refused WITHOUT showing its box (mobile Chrome does this after a few
+  // "No"s, or when it wants a tap first), show a card on the same page with one big "Allow camera" button: the tap asks again
+  // and the page goes on by itself. Still no box -> the steps, with the same button (no reload, no Home).
+  // Resolves to the stream, or null (Not now / refused in the browser's box / left the page).
+  async function camGate(v, hint, route) {
+    try { return await askCamera(hint); }
+    catch (e) {
+      const why = await camReason(e);
+      if (why !== 'phone' && why !== 'blocked') { v.innerHTML = ''; camDenied(e, { route, retry: () => go(route) }); return null; }
+      return camCard(v, hint, route, why, false);
+    }
+  }
+  function camCard(v, hint, route, why, stepsNow) {
+    const here = location.hash;
+    return new Promise((done) => {
+      let over = false;
+      const end = (val) => { if (over) return; over = true; window.removeEventListener('hashchange', left); done(val); };
+      const left = () => end(null);
+      window.addEventListener('hashchange', left);
+      const draw = async (showSteps, err) => {
+        let body = '<p>Video chat and lives need your camera and microphone.</p>';
+        if (showSteps) { const { T } = await camDenied(err, { textOnly: true }); body = '<p class="cam-err">' + T.h + '</p><p>' + T.p + '</p>' + (T.more || ''); }
+        v.innerHTML = '<div class="cam-card"><div class="mx-lock-ic">📷🎤</div><h3>Turn on camera &amp; mic</h3>' + body
+          + '<div class="mx-lock-btns"><button type="button" class="btn" data-allow>' + (showSteps ? '✅ I did it · Try again' : '📷 Allow camera') + '</button><button type="button" class="btn sec" data-not>Not now</button></div></div>';
+        v.querySelector('[data-not]').onclick = () => { end(null); go('home'); };
+        const b = v.querySelector('[data-allow]');
+        b.onclick = async () => {
+          b.disabled = true; b.textContent = 'Waiting for your browser…';
+          const hintEl = camHint(), t0 = Date.now();
+          try { const st = await getCamera(hint); hintEl.remove(); if (location.hash !== here || over) { stopStream(st); return end(null); } end(st); }
+          catch (e2) {
+            hintEl.remove(); try { e2.fast = Date.now() - t0 < 700; } catch { /* read-only */ }
+            if (location.hash !== here || over) return;
+            const w = await camReason(e2);
+            if (w === 'dismissed') { end(null); v.innerHTML = ''; camDenied(e2, { route, retry: () => go(route) }); return; } // said No in the box
+            draw(true, e2); // still no box: show how to fix it, same button
+          }
+        };
+      };
+      draw(stepsNow, null);
+    });
   }
   function camHint() {
     document.querySelectorAll('.cam-hint').forEach((x) => x.remove());
@@ -213,7 +255,7 @@
   function chatScreen(mode) {
     return async (v) => {
       const isVideo = mode === 'video'; let partner = null, peer = null, media = null, tick = null, active = true;
-      if (isVideo) { try { media = await askCamera('motion'); } catch (e) { v.innerHTML = ''; camDenied(e, { retry: () => go('video'), route: 'video' }); return; } }
+      if (isVideo) { media = await camGate(v, 'motion', 'video'); if (!media) return; if (location.hash !== '#/video') { stopStream(media); return; } }
       v.innerHTML = `<div class="rc ${isVideo ? 'rc-video' : 'rc-text'}">
         ${isVideo
           ? '<div class="vids rc-vids"><video id="rv" autoplay playsinline></video><video id="lv" class="me" autoplay playsinline muted></video><div class="ov" id="vov" hidden></div><div class="rc-overlay" id="vst"></div><div class="vc-chat" id="vchat" hidden><div class="vc-msgs" id="vmsgs" aria-live="polite"></div><form class="vc-form" id="vf"><input id="vi" maxlength="300" placeholder="Say something…" autocomplete="off"><button class="vc-send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 20.4l17.45-7.48a1 1 0 000-1.84L3.4 3.6a.99.99 0 00-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"/></svg></button></form></div></div>'
@@ -703,7 +745,7 @@
 
   screens['live-host'] = async (v) => {
     let stream, peers = new Map(), state = 'preview', liveId = null, thumbTimer = null; // state: preview | live | paused
-    try { stream = await askCamera('detail'); } catch (e) { v.innerHTML = ''; camDenied(e, { retry: () => go('lives'), route: 'lives' }); return; }
+    stream = await camGate(v, 'detail', 'lives'); if (!stream) return; if (!/^#\/(lives|live-host)/.test(location.hash)) { stopStream(stream); return; }
     v.innerHTML = `<div class="vids lv-stage"><video id="lv" autoplay playsinline muted></video>
       <div class="lv-top"><span class="lv-badge" id="lvst"></span><span class="lv-count" id="vc">👁 0</span></div>
       <div class="lv-paused" id="lvp" hidden>⏸ Live paused<small>Press Start to continue</small></div>

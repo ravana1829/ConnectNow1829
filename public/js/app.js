@@ -349,15 +349,30 @@ const CN = (() => {
             // The server does not know this device any more (logged out everywhere, or the account is gone).
             if (a.kind === 'guest') { forgetAccount(a.id); draw(); return toast('This guest account cannot be opened any more. Please start a new one.', 'error'); }
             flagAccount(a.id, { key: undefined }); a.key = undefined;
-            mode = 'gmail'; showEmail = a.kind === 'email'; fillEmail = a.email || ''; draw(); if (showEmail) $('#pw').focus();
-            toast(a.kind === 'email' ? 'Please enter your password once more. Next time one tap will work again.' : 'Please tap "Continue with Google" once more and choose ' + maskEmail(a.email) + '. Next time one tap will work again.');
+            if (a.kind === 'google') return googleFor(a);
+            mode = 'gmail'; showEmail = true; fillEmail = a.email || ''; draw(); $('#pw').focus();
+            toast('Please enter your password once more. Next time one tap will work again.');
           }
         });
       }
       if (a.kind === 'guest') { toast('This guest account was not saved on this device.', 'error'); forgetAccount(a.id); return draw(); }
-      mode = 'gmail'; showEmail = a.kind === 'email'; fillEmail = a.email || ''; draw();
-      if (showEmail) $('#pw').focus();
-      else toast('Tap "Continue with Google" and choose ' + maskEmail(a.email));
+      if (a.kind === 'google') return googleFor(a);
+      mode = 'gmail'; showEmail = true; fillEmail = a.email || ''; draw(); $('#pw').focus();
+    }
+    // A Google row the server cannot open by itself: open Google straight away with that account picked
+    // (no extra "Continue with Google" tap). If this browser already used it here, Google signs in with no click at all.
+    // The Gmail tab with its button stays underneath as the fallback.
+    let gHint = null;
+    async function googleFor(a) {
+      gHint = a; mode = 'gmail'; showEmail = false; draw();
+      toast('Opening Google for ' + maskEmail(a.email) + '…');
+      try {
+        if (!S.cfg) S.cfg = await api('/config'); const cid = S.cfg.googleClientId; if (!cid) return;
+        await loadScript('https://accounts.google.com/gsi/client');
+        google.accounts.id.initialize({ client_id: cid, callback: onGoogle, ux_mode: 'popup', auto_select: true, login_hint: a.email || undefined,
+          cancel_on_tap_outside: true, use_fedcm_for_prompt: true, use_fedcm_for_button: true, button_auto_select: false, context: 'signin' });
+        gInit = true; google.accounts.id.prompt();
+      } catch { /* the Google button is still there */ }
     }
     async function removeAccount(a) {
       if (!a) return;
@@ -368,8 +383,12 @@ const CN = (() => {
     async function onGoogle(resp) {
       try {
         const r = await api('/auth/google', { method: 'POST', body: { credential: resp.credential, deviceId: deviceId(), ...(refCode ? { ref: refCode } : {}) } });
-        if (r.needsProfile) { gPending = { credential: resp.credential, email: r.email }; draw(); return; }
-        finish(r, r.user.email);
+        if (r.needsProfile) {
+          gPending = { credential: resp.credential, email: r.email }; draw();
+          const dn = $('#dn'); if (dn && gHint && !dn.value) dn.value = gHint.name || ''; // the server lost this account: same name as before
+          return;
+        }
+        finish(r, r.user.email, null, !!gHint); gHint = null;
       } catch (er) { const err = $('#aerr'); if (err && err.offsetParent) err.textContent = er.message; else toast(er.message, 'error'); }
     }
     draw();

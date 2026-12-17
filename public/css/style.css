@@ -870,3 +870,5 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 .cam-card p{margin:0 0 14px;color:var(--muted,#94a3b8);font-size:.92rem;line-height:1.45}
 .cam-card .cam-err{color:#fbbf24!important;font-weight:700}
 .cam-card .mx-lock-ic{display:inline-flex;align-items:center;justify-content:center;width:auto;height:58px;padding:0 18px;margin:0 auto 12px}
+/* your own camera in Random Video: like a mirror (move left, it moves left), the same as WhatsApp and our lives */
+.rc-vids video.me{transform:scaleX(-1)}

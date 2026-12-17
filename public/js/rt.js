@@ -774,7 +774,7 @@
       const vid = $('#lv'); if (state !== 'live' || !vid || !vid.videoWidth) return;
       const W = 270, H = 480, c = document.createElement('canvas'); c.width = W; c.height = H;
       const scale = Math.max(W / vid.videoWidth, H / vid.videoHeight), sw = W / scale, sh = H / scale;
-      const g = c.getContext('2d'); g.translate(W, 0); g.scale(-1, 1); // same mirror as the host preview
+      const g = c.getContext('2d'); // not mirrored: the card looks the same as the live viewers will see
       g.drawImage(vid, (vid.videoWidth - sw) / 2, (vid.videoHeight - sh) / 2, sw, sh, 0, 0, W, H);
       sock().emit('live:thumb', { image: c.toDataURL('image/jpeg', 0.6) });
     };

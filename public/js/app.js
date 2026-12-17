@@ -133,27 +133,34 @@ const CN = (() => {
 
   // ---------- router ----------
   const screens = {};
-  // ---------- Back button (phone back / browser ←) works like an app ----------
+  // ---------- Back button works like an app (phone back, browser ←, Alt+←, mouse back, 2-finger swipe) ----------
   // Home → back leaves the website. Main pages → back → Home. Inner pages → back → the page they were opened from
   // (Profile → Settings → back → Profile → back → Home → back → out). Popups close first. A running live / call asks first.
-  // How: the browser keeps only two entries for the app (a "root" one under the current page). Back lands on the root
-  // entry; we decide where to go, show it, and put the page entry back on top.
+  // How: the browser's history holds exactly our "back path" (Home, then the main page, then inner pages), one entry each,
+  // added only when the person taps to open a page. (Browsers skip entries a page adds by itself, so we never add one
+  // while handling Back.) Back then simply lands on the right entry and we show that page.
   const MAIN_PAGES = new Set(['home', 'text', 'video', 'lives', 'live-host', 'group', 'me']);
-  S.nav = []; // where back goes: [{ name, params }], first is always Home
+  S.nav = []; // the back path: [{ name, params }], first is always Home; S.nav[i] = the history entry at depth i
   function navPlace(name, params) {
     const here = { name, params };
     if (name === 'home') S.nav = [here];
     else if (MAIN_PAGES.has(name)) S.nav = [{ name: 'home' }, here];
     else { const i = S.nav.findIndex((x) => x.name === name); if (i > 0) S.nav = S.nav.slice(0, i); if (!S.nav.length) S.nav = [{ name: 'home' }]; S.nav.push(here); }
   }
-  function setHash(name) {
-    const h = '#/' + name;
-    if (!history.state || history.state.cn !== 'page') history.pushState({ cn: 'page' }, '', h); // (re)arm: an entry to come back from
-    else if (location.hash !== h) history.replaceState({ cn: 'page' }, '', h);
-    else return;
+  const depth = () => (history.state && history.state.cn === 1 ? history.state.d : null);
+  const entry = (d) => ({ cn: 1, d, name: S.nav[d].name, params: S.nav[d].params || null });
+  let skipPops = 0;
+  const historyGo = (n) => new Promise((done) => { skipPops++; S.popDone = done; history.go(n); setTimeout(done, 600); });
+  // Make the browser's history match S.nav (called at the start of go(), while the tap still counts as the person's).
+  async function syncHistory(name) {
+    const t = S.nav.length - 1, c = depth(), h = '#/' + name;
+    if (c === null) { history.replaceState({ cn: 1, d: 0, name: 'home', params: null }, '', '#/home'); if (t > 0) history.pushState(entry(t), '', h); else history.replaceState(entry(0), '', h); }
+    else if (t === c + 1) history.pushState(entry(t), '', h);
+    else if (t === c) history.replaceState(entry(t), '', h);
+    else if (t < c) { await historyGo(t - c); history.replaceState(entry(t), '', h); }
+    else history.replaceState(entry(t), '', h);
     window.dispatchEvent(new HashChangeEvent('hashchange')); // popups that close when the page changes
   }
-  function armBack() { if (!history.state || history.state.cn !== 'page') { history.replaceState({ cn: 'root' }, '', location.hash); history.pushState({ cn: 'page' }, '', location.hash); } }
   // An open popup / panel is closed first (true = something was closed).
   function closeTopOverlay() {
     const tap = (el) => { if (el) el.click(); return !!el; };
@@ -168,27 +175,31 @@ const CN = (() => {
     return false;
   }
   window.addEventListener('popstate', (e) => {
+    if (skipPops) { skipPops--; if (S.popDone) S.popDone(); return; } // our own history.go
     if (!S.user || $('#app-shell').hidden) return; // login page: the browser's normal back
-    if (e.state && e.state.cn === 'page') return;
-    const rearm = () => history.pushState({ cn: 'page' }, '', '#/' + (S.screen || 'home'));
-    if (closeTopOverlay()) return rearm();
-    if (S.screen === 'home' && S.nav.length <= 1) { history.back(); return; } // Home: leave the website
+    const st = e.state && e.state.cn === 1 ? e.state : { d: 0, name: 'home', params: null };
+    const cur = S.nav.length - 1;
+    if (st.d >= cur) { if (st.d > cur && st.name) { navPlace(st.name, st.params); go(st.name, st.params, { back: true }); } return; } // forward button
+    // Stay (popup open, or "No" to leaving a live): step forward again to the page's own entry.
+    const stay = () => { skipPops++; history.go(cur - st.d); };
+    if (closeTopOverlay()) return stay();
     const msg = S.leaveAsk && S.leaveAsk();
-    if (msg && !confirm(msg)) return rearm();
-    S.nav.pop(); const to = S.nav[S.nav.length - 1] || { name: 'home' };
-    rearm(); go(to.name, to.params, { back: true });
+    if (msg && !confirm(msg)) return stay();
+    S.nav = S.nav.slice(0, st.d + 1); const to = S.nav[st.d] || { name: 'home' };
+    go(to.name, to.params, { back: true });
   });
 
   async function go(name, params, opts = {}) {
     const navigation = ++S.navigation;
-    if (!opts.back) navPlace(name, params);
+    if (!opts.back) { navPlace(name, params); await syncHistory(name); }
+    else window.dispatchEvent(new HashChangeEvent('hashchange'));
     S.leaveAsk = null; // the new page sets its own "are you sure?" question
     const cleanup = S.cleanup;
     S.cleanup = null;
     if (cleanup) { try { await cleanup(); } catch { /* ignore */ } }
     if (navigation !== S.navigation) return;
     if (S.screen !== name) S.prevScreen = S.screen; // for the Back button on profile pages
-    S.screen = name; setHash(name);
+    S.screen = name;
     // Every screen keeps the sidebar / bottom tabs visible now (add a name here to hide them on a screen).
     const fullscreen = [].includes(name);
     $('#tabs').hidden = fullscreen;
@@ -724,8 +735,8 @@ const CN = (() => {
     if (S.user && S.user.role === 'user') { const uid = S.user.id; api('/auth/restore-pass').then((r) => { if (r.rp) flagAccount(uid, { rp: r.rp }); }).catch(() => {}); }
     // A group invite link looks like /app.html?g=<code>: open that group (after login if needed).
     const invite = new URLSearchParams(location.search).get('g');
-    if (invite) { history.replaceState(null, '', location.pathname + '#/group'); armBack(); return go('group', { slug: invite }); }
-    const n = (location.hash.replace('#/', '') || 'home'); armBack(); go(screens[n] ? n : 'home');
+    if (invite) { history.replaceState(null, '', location.pathname + '#/group'); return go('group', { slug: invite }); }
+    const n = (location.hash.replace('#/', '') || 'home'); go(screens[n] ? n : 'home');
     setTimeout(askCameraOnce, 1500);
   }
 

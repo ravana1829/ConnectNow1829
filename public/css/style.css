@@ -853,3 +853,13 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 .cam-steps li{margin:2px 0}
 .cam-note{text-align:left;font-size:.8rem!important}
 .cam-err{margin:0 0 12px!important;color:#f87171!important;font-weight:600;font-size:.86rem!important}
+
+/* hint while the browser's own camera box is open */
+.cam-hint{position:fixed;z-index:320;top:10px;left:14px;max-width:340px;display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-radius:14px;
+  background:#0f2a2a;border:1px solid #2dd4bf;color:var(--ink);box-shadow:0 12px 32px rgba(0,0,0,.5);font-size:.86rem;line-height:1.4;pointer-events:none;animation:camHint .35s ease-out}
+.cam-hint i{font-style:normal;font-size:1.4rem;line-height:1;animation:camBob 1s ease-in-out infinite}
+.cam-hint span b:first-child{display:block;margin-bottom:2px}
+.cam-hint.phone{left:12px;right:12px;max-width:none;flex-direction:column;gap:4px;text-align:center;align-items:center}
+@keyframes camHint{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
+@keyframes camBob{50%{transform:translateY(-4px)}}
+@media (prefers-reduced-motion:reduce){.cam-hint,.cam-hint i{animation:none}}

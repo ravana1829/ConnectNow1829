@@ -97,8 +97,19 @@
   async function askCamera(hint) {
     if (!window.isSecureContext || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) { const e = new Error('insecure'); e.name = 'SecurityError'; throw e; }
     if ((await camState()) === 'denied') { const e = new Error('blocked'); e.name = 'NotAllowedError'; throw e; }
+    // The browser is about to ask: a small hint (not a second popup) so people pick the option that is remembered.
+    const hintEl = (await camState()) !== 'granted' ? camHint() : null;
     const t0 = Date.now();
     try { return await getCamera(hint); } catch (e) { try { e.fast = Date.now() - t0 < 700; } catch { /* read-only */ } throw e; }
+    finally { if (hintEl) hintEl.remove(); }
+  }
+  function camHint() {
+    document.querySelectorAll('.cam-hint').forEach((x) => x.remove());
+    const el = document.createElement('div'); el.className = 'cam-hint' + (isPhone() ? ' phone' : ''); el.setAttribute('role', 'status');
+    el.innerHTML = isPhone()
+      ? '<b>📷🎤 Your browser is asking for the camera</b><span>Choose <b>Allow while visiting the site</b> (or <b>Allow</b>), so we never ask again.</span>'
+      : '<i>👆</i><span><b>Your browser is asking for the camera &amp; microphone</b>Choose <b>Allow while visiting the site</b>, so we never ask again.</span>';
+    document.body.appendChild(el); return el;
   }
 
   // Chrome / Edge start a call at a very low bitrate and climb slowly, so the first seconds look blurry.

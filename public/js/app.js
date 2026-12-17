@@ -340,8 +340,12 @@ const CN = (() => {
         return busy(btn, async () => {
           try { finish(await api('/auth/device-resume', { method: 'POST', body: { id: a.id, key: a.key, deviceId: deviceId() } }), null, null, true); }
           catch (er) {
-            toast(er.message, 'error');
-            if (er.status === 401) { if (a.kind === 'guest') forgetAccount(a.id); else flagAccount(a.id, { key: undefined }); draw(); }
+            if (er.status !== 401) return toast(er.message, 'error');
+            // The server does not know this device any more (logged out everywhere, or the account is gone).
+            if (a.kind === 'guest') { forgetAccount(a.id); draw(); return toast('This guest account cannot be opened any more. Please start a new one.', 'error'); }
+            flagAccount(a.id, { key: undefined }); a.key = undefined;
+            mode = 'gmail'; showEmail = a.kind === 'email'; fillEmail = a.email || ''; draw(); if (showEmail) $('#pw').focus();
+            toast(a.kind === 'email' ? 'Please enter your password once more. Next time one tap will work again.' : 'Please tap "Continue with Google" once more and choose ' + maskEmail(a.email) + '. Next time one tap will work again.');
           }
         });
       }

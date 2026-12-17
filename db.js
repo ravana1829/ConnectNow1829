@@ -1,7 +1,13 @@
 // Uses the SQLite built into Node.js 22.13+ (also Node 24). No C++ tools needed.
 const { DatabaseSync } = require('node:sqlite');
 const path = require('path');
-const db = new DatabaseSync(path.join(__dirname, 'connectnow.db'));
+// DATA_DIR: a folder that survives restarts and new deploys (e.g. a Render disk mounted at /var/data).
+// Without it the database sits next to the code, which is fine on your own computer, but on Render's free plan
+// that folder is wiped on every deploy / restart (all accounts, groups and messages would be lost).
+const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : __dirname;
+require('fs').mkdirSync(DATA_DIR, { recursive: true });
+const db = new DatabaseSync(path.join(DATA_DIR, 'connectnow.db'));
+db.DATA_DIR = DATA_DIR;
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
 
 let depth = 0; // nestable all-or-nothing transactions

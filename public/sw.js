@@ -1,5 +1,5 @@
 // Network-first: always tries the latest files, falls back to the saved copy when offline.
-const CACHE = 'connectnow-v21';
+const CACHE = 'connectnow-v22';
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/app.html', '/css/style.css', '/js/config.js', '/js/app.js', '/js/rt.js', '/js/media.js', '/js/emoji-data.js', '/icons/icon-192.png']).catch(() => {}))); });
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {

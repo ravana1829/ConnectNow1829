@@ -137,8 +137,9 @@ router.get('/lives', (req, res) => res.json(req.app.get('rt').listLives(req.user
 // id 0 is the default "Public Group" everyone enters first; other groups are rows in `groups`.
 const GROUP_AVATARS = ['🌐', '💬', '🎮', '🎵', '📚', '⚽', '🎬', '💼', '❤️', '🔥', '🌟', '🍿', '✈️', '🍕'];
 const MAX_GROUPS_PER_USER = 3;
+const GROUP_THEMES = ['default', 'ocean', 'sunset', 'forest', 'night', 'rose', 'gold', 'plain'];
 const groupShape = (g, me, counts) => ({ id: g.id, slug: g.slug, name: g.name, avatar: g.avatar, private: !!g.is_private,
-  count: counts[g.id] || 0, mine: g.owner_id === me });
+  description: g.description || '', theme: g.theme || 'default', count: counts[g.id] || 0, mine: g.owner_id === me });
 function groupFields(body, existing) {
   const name = clean(body.name, 30); if (name.length < 3) throw httpErr(400, 'Group name needs 3–30 characters');
   const avatar = GROUP_AVATARS.includes(body.avatar) ? body.avatar : GROUP_AVATARS[1];
@@ -148,7 +149,10 @@ function groupFields(body, existing) {
     if (password) { if (password.length < 4 || password.length > 30) throw httpErr(400, 'Password needs 4–30 characters'); hash = bcrypt.hashSync(password, 10); }
     if (!hash) throw httpErr(400, 'Set a password for the private group');
   } else hash = null;
-  return { name, avatar, isPrivate: isPrivate ? 1 : 0, hash };
+  // Old screens do not send these: keep what the group already has.
+  const description = body.description !== undefined ? clean(body.description, 150) : (existing && existing.description) || '';
+  const theme = GROUP_THEMES.includes(body.theme) ? body.theme : (existing && existing.theme) || 'default';
+  return { name, avatar, isPrivate: isPrivate ? 1 : 0, hash, description, theme };
 }
 const ownGroup = (me, id) => { const g = db.prepare('SELECT * FROM groups WHERE id=?').get(id); if (!g) throw httpErr(404, 'Group not found'); if (g.owner_id !== me) throw httpErr(403, 'Only the group owner can do this'); return g; };
 
@@ -157,7 +161,7 @@ router.get('/groups', (req, res) => {
   const rows = db.prepare('SELECT * FROM groups').all().map((g) => groupShape(g, me, counts))
     .sort((a, b) => (a.private - b.private) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
   res.json({ groups: [{ id: 0, slug: null, name: 'Public Group', avatar: '🌐', private: false, count: counts[0] || 0, mine: false, main: true }, ...rows],
-    avatars: GROUP_AVATARS, canCreate: db.prepare('SELECT COUNT(*) n FROM groups WHERE owner_id=?').get(me).n < MAX_GROUPS_PER_USER });
+    avatars: GROUP_AVATARS, themes: GROUP_THEMES, canCreate: db.prepare('SELECT COUNT(*) n FROM groups WHERE owner_id=?').get(me).n < MAX_GROUPS_PER_USER });
 });
 router.get('/groups/link/:slug', (req, res) => {
   const g = db.prepare('SELECT * FROM groups WHERE slug=?').get(String(req.params.slug));
@@ -168,13 +172,13 @@ router.post('/groups', (req, res) => {
   const me = req.user.id;
   if (db.prepare('SELECT COUNT(*) n FROM groups WHERE owner_id=?').get(me).n >= MAX_GROUPS_PER_USER) throw httpErr(400, `You can create up to ${MAX_GROUPS_PER_USER} groups`);
   const f = groupFields(req.body), slug = require('crypto').randomBytes(6).toString('base64url');
-  const i = db.prepare('INSERT INTO groups(slug,name,avatar,is_private,password_hash,owner_id) VALUES(?,?,?,?,?,?)').run(slug, f.name, f.avatar, f.isPrivate, f.hash, me);
+  const i = db.prepare('INSERT INTO groups(slug,name,avatar,is_private,password_hash,owner_id,description,theme) VALUES(?,?,?,?,?,?,?,?)').run(slug, f.name, f.avatar, f.isPrivate, f.hash, me, f.description, f.theme);
   const g = db.prepare('SELECT * FROM groups WHERE id=?').get(Number(i.lastInsertRowid));
   res.status(201).json({ group: groupShape(g, me, {}), link: '/app.html?g=' + slug });
 });
 router.put('/groups/:id', (req, res) => {
   const g = ownGroup(req.user.id, parseInt(req.params.id)), f = groupFields(req.body, g);
-  db.prepare('UPDATE groups SET name=?, avatar=?, is_private=?, password_hash=? WHERE id=?').run(f.name, f.avatar, f.isPrivate, f.hash, g.id);
+  db.prepare('UPDATE groups SET name=?, avatar=?, is_private=?, password_hash=?, description=?, theme=? WHERE id=?').run(f.name, f.avatar, f.isPrivate, f.hash, f.description, f.theme, g.id);
   req.app.get('rt').groupChanged(g.id, !!req.body.password || !f.isPrivate);
   res.json({ group: groupShape(db.prepare('SELECT * FROM groups WHERE id=?').get(g.id), req.user.id, req.app.get('rt').groupCounts()) });
 });
@@ -184,6 +188,16 @@ function deleteGroup(rt, g) {
   db.prepare('DELETE FROM group_bans WHERE group_id=?').run(g.id);
   db.prepare('DELETE FROM groups WHERE id=?').run(g.id);
 }
+// Owner: people banned from the group, and unban.
+router.get('/groups/:id/bans', (req, res) => {
+  const g = ownGroup(req.user.id, parseInt(req.params.id));
+  const rows = db.prepare('SELECT b.user_id, b.created_at FROM group_bans b JOIN users u ON u.id=b.user_id WHERE b.group_id=? AND u.deleted=0 ORDER BY b.created_at DESC LIMIT 200').all(g.id);
+  res.json({ bans: rows.map((r) => ({ ...publicUser(db.prepare('SELECT * FROM users WHERE id=?').get(r.user_id)), bannedAt: r.created_at })) });
+});
+router.delete('/groups/:id/bans/:uid', (req, res) => {
+  const g = ownGroup(req.user.id, parseInt(req.params.id));
+  db.prepare('DELETE FROM group_bans WHERE group_id=? AND user_id=?').run(g.id, parseInt(req.params.uid)); res.json({ ok: true });
+});
 router.delete('/groups/:id', (req, res) => { deleteGroup(req.app.get('rt'), ownGroup(req.user.id, parseInt(req.params.id))); res.json({ ok: true }); });
 
 // ---- user profiles + friends ----

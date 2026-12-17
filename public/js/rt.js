@@ -28,7 +28,8 @@
     try { const q = await Promise.all(['camera', 'microphone'].map((name) => navigator.permissions.query({ name }))); return q.some((s) => s.state === 'denied'); }
     catch { return false; }
   }
-  async function camDenied(err, { home = true } = {}) {
+  async function camDenied(err, { home = true, retry } = {}) {
+    if (err && err.name === 'LeftPage') return; // they went somewhere else while we were asking
     document.querySelectorAll('.cam-off').forEach((x) => x.remove());
     const none = err && (err.name === 'NotFoundError' || err.name === 'NotReadableError' || err.name === 'OverconstrainedError');
     const blocked = !none && await camBlocked();
@@ -42,14 +43,50 @@
       <h3>${none ? 'Camera not available' : 'Camera &amp; microphone are off'}</h3>
       <p>${none ? 'No camera was found, or another app is using it. Close the other app and try again.' : 'Video chat and lives need your camera and microphone. Please allow them next time.'}</p>
       ${blocked ? `<p class="mx-lock-warn">They are blocked for this website. ${steps}</p>` : ''}
-      <button type="button" class="btn" data-x>OK</button></div>`;
+      <div class="mx-lock-btns">${blocked && retry ? '<button type="button" class="btn" data-retry>✅ I turned it on · Try again</button>' : ''}<button type="button" class="btn${blocked && retry ? ' sec' : ''}" data-x>OK</button></div></div>`;
     document.body.appendChild(box);
     // Closes with OK / a tap outside / leaving the page. Not blocked: also by itself after 5 s
     // (blocked stays until OK, so there is time to read the steps).
     const close = () => { clearTimeout(t); window.removeEventListener('hashchange', close); box.remove(); };
     const t = blocked ? 0 : setTimeout(close, 5000);
-    box.onclick = (e) => { if (e.target === box || e.target.closest('[data-x]')) close(); };
+    box.onclick = async (e) => {
+      if (e.target === box || e.target.closest('[data-x]')) return close();
+      const rb = e.target.closest('[data-retry]'); if (!rb) return;
+      rb.disabled = true; // check the camera really works now, then go back where they wanted to be
+      try { stopStream(await navigator.mediaDevices.getUserMedia({ video: true, audio: true })); close(); retry(); }
+      catch { rb.disabled = false; toast('Still blocked. Turn on Camera and Microphone for this website first.', 'error'); }
+    };
     window.addEventListener('hashchange', close);
+  }
+  // Ask in our own popup first ("soft ask"). The browser's window only opens after the person says Allow here,
+  // so nobody presses the browser's "Block" by mistake (after Block the browser never asks again).
+  // "Not now" does not touch the browser, so the next visit asks again. Already allowed: no popup at all.
+  async function camState() {
+    try { const q = await Promise.all(['camera', 'microphone'].map((name) => navigator.permissions.query({ name })));
+      return q.some((s) => s.state === 'denied') ? 'denied' : q.every((s) => s.state === 'granted') ? 'granted' : 'prompt';
+    } catch { return 'prompt'; } // browsers that cannot tell (Firefox): ask politely first
+  }
+  async function askCamera(hint, what = 'go live') {
+    const state = await camState();
+    if (state === 'denied') { const e = new Error('blocked'); e.name = 'NotAllowedError'; throw e; }
+    if (state === 'prompt') {
+      const route = location.hash;
+      const yes = await new Promise((done) => {
+        document.querySelectorAll('.cam-ask').forEach((x) => x.remove());
+        const box = document.createElement('div'); box.className = 'mx-lock cam-ask'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true');
+        box.innerHTML = `<div class="mx-lock-card"><div class="mx-lock-ic">📷🎤</div><h3>Camera &amp; microphone</h3>
+          <p>To ${what}, ConnectNow needs your camera and microphone. Press <b>Allow</b>, then choose <b>Allow</b> in the box your browser shows.</p>
+          <div class="mx-lock-btns"><button type="button" class="btn" data-ok>Allow</button><button type="button" class="btn sec" data-no>Not now</button></div></div>`;
+        document.body.appendChild(box);
+        const end = (v) => { window.removeEventListener('hashchange', left); box.remove(); done(v); };
+        const left = () => end('left');
+        box.onclick = (e) => { if (e.target.closest('[data-ok]')) end(true); else if (e.target.closest('[data-no]')) end(false); };
+        window.addEventListener('hashchange', left);
+      });
+      if (yes === 'left' || location.hash !== route) { const e = new Error('left'); e.name = 'LeftPage'; throw e; }
+      if (!yes) { const e = new Error('not now'); e.name = 'NotNow'; throw e; }
+    }
+    return getCamera(hint);
   }
 
   // Chrome / Edge start a call at a very low bitrate and climb slowly, so the first seconds look blurry.
@@ -153,7 +190,7 @@
   function chatScreen(mode) {
     return async (v) => {
       const isVideo = mode === 'video'; let partner = null, peer = null, media = null, tick = null, active = true;
-      if (isVideo) { try { media = await getCamera(); } catch (e) { v.innerHTML = ''; camDenied(e); return; } }
+      if (isVideo) { try { media = await askCamera('motion', 'start a video chat'); } catch (e) { v.innerHTML = ''; camDenied(e, { retry: () => go('video') }); return; } }
       v.innerHTML = `<div class="rc ${isVideo ? 'rc-video' : 'rc-text'}">
         ${isVideo
           ? '<div class="vids rc-vids"><video id="rv" autoplay playsinline></video><video id="lv" class="me" autoplay playsinline muted></video><div class="ov" id="vov" hidden></div><div class="rc-overlay" id="vst"></div><div class="vc-chat" id="vchat" hidden><div class="vc-msgs" id="vmsgs" aria-live="polite"></div><form class="vc-form" id="vf"><input id="vi" maxlength="300" placeholder="Say something…" autocomplete="off"><button class="vc-send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 20.4l17.45-7.48a1 1 0 000-1.84L3.4 3.6a.99.99 0 00-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"/></svg></button></form></div></div>'
@@ -179,8 +216,8 @@
       };
       async function search() {
         if (isVideo && !media) {
-          try { media = await getCamera(); $('#lv').srcObject = media; }
-          catch (e) { return camDenied(e); }
+          try { media = await askCamera('motion', 'start a video chat'); $('#lv').srcObject = media; }
+          catch (e) { return camDenied(e, { retry: () => go('video') }); }
         }
         const r = await emit('queue:join', { mode }); if (r.error) return toast(r.error, 'error');
         if (partner) return; // already matched while we were waiting for the reply
@@ -366,7 +403,7 @@
     $('#list').onclick = (e) => {
       const w = e.target.closest('[data-w]'); if (w) return busy(w, () => watch(+w.dataset.w));
       const k = e.target.closest('[data-kick]');
-      if (k) { const m = members.find((x) => x.id === +k.dataset.kick); if (m && confirm(`Remove ${m.displayName} from ${cur.name}? They cannot join this group again.`)) busy(k, async () => { const x = await emit('group:kick', { userId: m.id }); x.error ? toast(x.error, 'error') : toast('Removed', 'success'); }); return; }
+      if (k) { const m = members.find((x) => x.id === +k.dataset.kick); if (m && confirm(`Remove ${m.displayName} from ${cur.name}? They can come back with the link. (To keep them out for good: ⚙ Settings → Ban)`)) busy(k, async () => { const x = await emit('group:kick', { userId: m.id }); x.error ? toast(x.error, 'error') : toast('Removed', 'success'); }); return; }
       if (e.target.closest('#mycam')) return busy($('#mycam'), toggleMyCam);
       if (e.target.closest('[data-findall]')) { if (mine && !confirm('Leaving ends your live. Continue?')) return; return go('friends', { q }); }
       const u = e.target.closest('[data-u]'); if (u) openProfile(+u.dataset.u);
@@ -381,13 +418,14 @@
 
     // ----- current group header -----
     function drawHead() {
-      $('#ghead').innerHTML = `<span class="wa-av">${esc(cur.avatar)}</span><span class="wa-who"><b>${esc(cur.name)}${cur.private ? ' 🔒' : ''}</b><small>${cur.main ? 'Everyone starts here' : cur.private ? 'Private group' : 'Public group'}${cur.mine ? ' · you own it' : ''}</small></span>
-        <span class="gp-hbtns">${cur.slug ? `<button type="button" class="gp-hbtn" data-copy="${esc(cur.slug)}" aria-label="Copy invite link" title="Copy invite link">🔗</button>` : ''}${cur.mine ? '<button type="button" class="gp-hbtn" data-editcur aria-label="Edit group" title="Edit group">⚙</button>' : ''}</span>`;
+      $('#ghead').innerHTML = `<span class="wa-av">${esc(cur.avatar)}</span><span class="wa-who"><b>${esc(cur.name)}${cur.private ? ' 🔒' : ''}</b><small>${cur.main ? 'Everyone starts here' : cur.description ? esc(cur.description) : cur.private ? 'Private group' : 'Public group'}${cur.mine ? ' · you own it' : ''}</small></span>
+        <span class="gp-hbtns">${cur.slug ? `<button type="button" class="gp-hbtn" data-copy="${esc(cur.slug)}" aria-label="Copy invite link" title="Copy invite link">🔗</button>` : ''}${cur.mine && !cur.main ? '<button type="button" class="gp-set" data-editcur aria-label="Group settings" title="Group settings">⚙ Settings</button>' : ''}</span>`;
+      const chat = $('.cm-chat'); chat.className = chat.className.replace(/\s?gth-\S+/g, '') + (cur.theme && cur.theme !== 'default' ? ' gth-' + cur.theme : '');
       $('#mi').placeholder = `Message ${cur.name}...`;
     }
     $('#ghead').onclick = async (e) => {
       const c = e.target.closest('[data-copy]'); if (c) return copyLink(c.dataset.copy);
-      if (e.target.closest('[data-editcur]')) { await openDrop(); const g = groupsData && groupsData.groups.find((x) => x.id === cur.id); if (g) showForm(g); }
+      if (e.target.closest('[data-editcur]')) groupSettings(cur.id);
     };
 
     // ----- groups dropdown: search, Public / Private filter, create, list -----
@@ -404,6 +442,80 @@
         <span class="gp-nm"><b>${esc(g.name)}${g.private ? ' 🔒' : ''}</b><small>👥 ${g.count} inside${g.main ? ' · everyone starts here' : ''}</small></span>${g.id === cur.id ? '<em class="gp-here">You are here</em>' : ''}</button>
         ${g.mine ? `<button type="button" class="gp-edit" data-edit="${g.id}" aria-label="Edit ${esc(g.name)}" title="Edit group">⚙</button>` : ''}</div>`).join('')
         : '<p class="cm-empty">No groups found.</p>';
+    }
+    // ----- group settings (owner only): info, privacy, background, members, bans, delete -----
+    const THEMES = { default: 'Default', ocean: 'Ocean', sunset: 'Sunset', forest: 'Forest', night: 'Purple night', rose: 'Rose', gold: 'Gold', plain: 'Plain dark' };
+    let gs = null; // the open settings window: { el, g, drawMembers }
+    async function groupSettings(gid) {
+      let d; try { d = await api('/groups'); } catch (e) { return toast(e.message, 'error'); }
+      const g = d.groups.find((x) => x.id === gid); if (!g || !g.mine) return toast('Only the group owner can change settings', 'error');
+      closeDrop(); if (gs) gs.el.remove();
+      let av = g.avatar, priv = g.private, theme = g.theme || 'default';
+      const el = document.createElement('div'); el.className = 'gs'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Group settings');
+      el.innerHTML = `<form class="gs-card" novalidate>
+        <div class="gs-head"><span class="gs-av" id="gsav">${esc(av)}</span><b>Group settings</b><button type="button" class="gp-close" data-gsx aria-label="Close">✕</button></div>
+        <div class="gs-body">
+          <section><h4>Info</h4>
+            <label>Avatar</label><div class="gp-avs">${d.avatars.map((a) => `<button type="button" data-av="${a}" class="${a === av ? 'on' : ''}" aria-label="Avatar ${a}">${a}</button>`).join('')}</div>
+            <label for="gsn">Group name</label><input id="gsn" maxlength="30" value="${esc(g.name)}" autocomplete="off">
+            <label for="gsd">Description <small id="gsdc"></small></label><textarea id="gsd" maxlength="150" rows="2" placeholder="What is this group about?">${esc(g.description || '')}</textarea></section>
+          <section><h4>Privacy</h4>
+            <div class="cm-tabs"><button type="button" data-type="0">🌐 Public</button><button type="button" data-type="1">🔒 Private</button></div>
+            <div id="gsw"><label for="gsp">Password</label><input id="gsp" type="password" maxlength="30" autocomplete="new-password" placeholder="${g.private ? 'Leave empty to keep the current password' : '4–30 characters'}"></div></section>
+          <section><h4>Background</h4><div class="gs-themes">${Object.entries(THEMES).map(([k, n]) => `<button type="button" data-th="${k}" class="gth-sw gth-${k}${k === theme ? ' on' : ''}"><i></i><span>${n}</span></button>`).join('')}</div></section>
+          <p class="err" id="gserr"></p><button class="btn block" id="gssave">Save changes</button>
+          <section><h4>Members <small>(online now)</small></h4><div id="gsmem"></div></section>
+          <section><h4>Banned</h4><div id="gsban"><p class="cm-empty">Loading…</p></div></section>
+          <section><h4>Invite</h4><button type="button" class="btn sec block" data-copy="${esc(g.slug)}">🔗 Copy invite link</button></section>
+          <section class="gs-danger"><h4>Danger zone</h4><button type="button" class="btn danger block" data-gsdel>🗑 Delete group</button></section>
+        </div></form>`;
+      document.body.appendChild(el);
+      const q1 = (s) => el.querySelector(s), qa = (s) => [...el.querySelectorAll(s)];
+      const setType = () => { qa('[data-type]').forEach((b) => b.classList.toggle('on', (b.dataset.type === '1') === priv)); q1('#gsw').hidden = !priv; };
+      const count = () => { q1('#gsdc').textContent = q1('#gsd').value.length + '/150'; };
+      setType(); count(); q1('#gsd').oninput = count;
+      const here = gid === cur.id; // members are only known for the group I am in
+      const drawMembers = () => {
+        const list = here ? members.filter((m) => m.id !== me.id) : [];
+        q1('#gsmem').innerHTML = !here ? '<p class="cm-empty">Open this group to see who is inside.</p>' : list.length
+          ? list.map((m) => `<div class="gs-u"><span>${esc(m.avatar)} <b>${esc(m.displayName)}</b> <small>#${esc(m.tag)}</small></span><button type="button" class="btn sec sm" data-rm="${m.id}">Remove</button><button type="button" class="btn danger sm" data-ban="${m.id}">Ban</button></div>`).join('')
+          : '<p class="cm-empty">Nobody else is here right now.</p>';
+      };
+      const loadBans = async () => {
+        try { const x = await api(`/groups/${gid}/bans`);
+          q1('#gsban').innerHTML = x.bans.length ? x.bans.map((u) => `<div class="gs-u"><span>${esc(u.avatar)} <b>${esc(u.displayName)}</b> <small>#${esc(u.tag)}</small></span><button type="button" class="btn sec sm" data-unban="${u.id}">Unban</button></div>`).join('') : '<p class="cm-empty">No one is banned.</p>';
+        } catch (e) { q1('#gsban').innerHTML = `<p class="cm-empty">${esc(e.message)}</p>`; }
+      };
+      drawMembers(); loadBans();
+      const close = () => { el.remove(); gs = null; };
+      gs = { el, drawMembers, close };
+      const who = (id) => members.find((m) => m.id === id);
+      el.onclick = async (e) => {
+        if (e.target === el || e.target.closest('[data-gsx]')) return close();
+        const a = e.target.closest('[data-av]'); if (a) { av = a.dataset.av; q1('#gsav').textContent = av; qa('[data-av]').forEach((x) => x.classList.toggle('on', x === a)); return; }
+        const t = e.target.closest('[data-type]'); if (t) { priv = t.dataset.type === '1'; setType(); return; }
+        const th = e.target.closest('[data-th]'); if (th) { theme = th.dataset.th; qa('[data-th]').forEach((x) => x.classList.toggle('on', x === th)); return; }
+        const c = e.target.closest('[data-copy]'); if (c) return copyLink(c.dataset.copy);
+        const rm = e.target.closest('[data-rm],[data-ban]');
+        if (rm) {
+          const ban = !!rm.dataset.ban, m = who(+(rm.dataset.ban || rm.dataset.rm)); if (!m) return;
+          if (!confirm(ban ? `Ban ${m.displayName}? They can never join ${g.name} again (you can unban them later).` : `Remove ${m.displayName} from ${g.name}? They can come back with the link${g.private ? ' and password' : ''}.`)) return;
+          return busy(rm, async () => { const x = await emit('group:kick', { userId: m.id, ban }); if (x.error) return toast(x.error, 'error'); toast(ban ? 'Banned' : 'Removed', 'success'); if (ban) loadBans(); });
+        }
+        const ub = e.target.closest('[data-unban]'); if (ub) return busy(ub, async () => { await api(`/groups/${gid}/bans/${ub.dataset.unban}`, { method: 'DELETE' }); toast('Unbanned. They can join again.', 'success'); loadBans(); });
+        if (e.target.closest('[data-gsdel]')) {
+          if (!confirm(`Delete ${g.name}? Its messages are removed and everyone inside goes back to the Public Group.`)) return;
+          busy(e.target.closest('[data-gsdel]'), async () => { await api('/groups/' + g.id, { method: 'DELETE' }); toast('Group deleted', 'success'); close(); if (cur.id !== g.id && groupsData) loadGroups(); });
+        }
+      };
+      q1('form').onsubmit = (e) => { e.preventDefault(); busy(q1('#gssave'), async () => {
+        const body = { name: q1('#gsn').value, avatar: av, isPrivate: priv, password: priv ? q1('#gsp').value : '', description: q1('#gsd').value, theme };
+        try {
+          const x = await api('/groups/' + g.id, { method: 'PUT', body }); toast('Group saved', 'success'); q1('#gserr').textContent = ''; q1('#gsp').value = '';
+          if (cur.id === g.id) { cur = { ...cur, ...x.group }; drawHead(); }
+          if (groupsData) loadGroups();
+        } catch (err) { q1('#gserr').textContent = err.message; }
+      }); };
     }
     function showForm(g) { // g: a group I own (edit) or null (create)
       if (!g && groupsData && !groupsData.canCreate) return toast('You can create up to 3 groups. Delete one to make another.', 'error');
@@ -453,7 +565,7 @@
       go('group', { gid, password });
     }
     $('#glist').onclick = (e) => {
-      const ed = e.target.closest('[data-edit]'); if (ed) { const g = groupsData.groups.find((x) => x.id === +ed.dataset.edit); if (g) showForm(g); return; }
+      const ed = e.target.closest('[data-edit]'); if (ed) return groupSettings(+ed.dataset.edit);
       const o = e.target.closest('[data-g]'); if (o) switchTo(+o.dataset.g);
     };
     $('#gq').oninput = (e) => { gq = e.target.value.trim(); drawGroups(); };
@@ -473,7 +585,7 @@
     const stageUpdate = () => { $('#stage').hidden = !mine && !watching; $('#wtile').hidden = !watching; $('#mtile').hidden = !mine; if (mine) $('#mviews').textContent = '👁 ' + mine.peers.size; };
     async function toggleMyCam() {
       if (!mine) {
-        let stream; try { stream = await getCamera('detail'); } catch (e) { return camDenied(e, { home: false }); }
+        let stream; try { stream = await askCamera('detail', 'go live in the community'); } catch (e) { return camDenied(e, { home: false, retry: () => busy($('#mycam'), toggleMyCam) }); }
         const x = await emit('group:live-start'); if (x.error) { stopStream(stream); return toast(x.error, 'error'); }
         mine = { stream, cam: true, peers: new Map() }; $('#mv').srcObject = stream; $('#moff').hidden = true;
         toast('You are live in the community', 'success');
@@ -508,7 +620,7 @@
 
     // ----- socket events -----
     const onMsg = (m) => { if (m.user.id !== me.id) draw(m); };
-    const onMembers = (d) => { members = d.members; count = d.count; drawList(); };
+    const onMembers = (d) => { members = d.members; count = d.count; drawList(); if (gs) gs.drawMembers(); };
     const onViewer = ({ viewerId }) => { if (!mine) return; const p = makePeer({ stream: mine.stream, sharp: true, maxBitrate: perViewerBitrate(mine.peers.size + 1), sendSignal: (d) => sock().emit('group:signal', { to: viewerId, data: d }) }); mine.peers.set(viewerId, p); p.offer().catch(() => {}); retuneLive(mine.peers); stageUpdate(); };
     const onViewerLeft = ({ viewerId }) => { if (!mine) return; const p = mine.peers.get(viewerId); if (p) { p.close(); mine.peers.delete(viewerId); retuneLive(mine.peers); } stageUpdate(); };
     const onSignal = ({ from, data }) => {
@@ -538,7 +650,7 @@
 
     return async () => {
       Object.entries(events).forEach(([ev, fn]) => sock().off(ev, fn)); unkeep();
-      document.removeEventListener('click', onDocClick); $$('.gp-top').forEach((b) => b.remove());
+      document.removeEventListener('click', onDocClick); $$('.gp-top').forEach((b) => b.remove()); if (gs) gs.close();
       if (mine) { mine.peers.forEach((p) => p.close()); stopStream(mine.stream); mine = null; }
       if (watching && watching.peer) watching.peer.close();
       await emit('group:leave');
@@ -568,7 +680,7 @@
 
   screens['live-host'] = async (v) => {
     let stream, peers = new Map(), state = 'preview', liveId = null, thumbTimer = null; // state: preview | live | paused
-    try { stream = await getCamera('detail'); } catch (e) { v.innerHTML = ''; camDenied(e); return; }
+    try { stream = await askCamera('detail', 'go live'); } catch (e) { v.innerHTML = ''; camDenied(e, { retry: () => go('lives') }); return; }
     v.innerHTML = `<div class="vids lv-stage"><video id="lv" autoplay playsinline muted></video>
       <div class="lv-top"><span class="lv-badge" id="lvst"></span><span class="lv-count" id="vc">👁 0</span></div>
       <div class="lv-paused" id="lvp" hidden>⏸ Live paused<small>Press Start to continue</small></div>

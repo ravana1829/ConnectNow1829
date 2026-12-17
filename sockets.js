@@ -113,7 +113,7 @@ module.exports = function attach(httpServer, corsCheck) {
     return { ...publicUser(u), gender: u.gender || 'hidden', live: !!g, cam: g ? g.cam : false }; };
   const gidOf = (uid) => { const s = S(uid); return s ? s.gid : null; };
   const groupRow = (gid) => (gid ? db.prepare('SELECT * FROM groups WHERE id=?').get(gid) : null);
-  const groupInfo = (g, uid) => (g ? { id: g.id, slug: g.slug, name: g.name, avatar: g.avatar, private: !!g.is_private, mine: g.owner_id === uid }
+  const groupInfo = (g, uid) => (g ? { id: g.id, slug: g.slug, name: g.name, avatar: g.avatar, private: !!g.is_private, mine: g.owner_id === uid, description: g.description || '', theme: g.theme || 'default' }
     : { id: 0, slug: null, name: 'Public Group', avatar: '🌐', private: false, mine: false, main: true });
   // Each member gets the list without people they blocked (or who blocked them).
   function groupMembers(gid) {
@@ -232,14 +232,15 @@ module.exports = function attach(httpServer, corsCheck) {
       for (const uid of rooms.get(st.gid) || []) { const s2 = S(uid); if (s2 && !db.prepare('SELECT 1 FROM blocks WHERE user_id=? AND blocked_id=?').get(uid, id)) s2.socket.emit('group:msg', msg); }
       ack({ ok: true, id: msg.id });
     });
-    // The owner of a group can remove someone; they cannot come back to that group.
-    socket.on('group:kick', ({ userId } = {}, ack = () => {}) => {
+    // The owner of a group can remove someone. ban: they can never come back; otherwise they may rejoin
+    // (a private group asks them for the password again).
+    socket.on('group:kick', ({ userId, ban } = {}, ack = () => {}) => {
       userId = parseInt(userId); const g = groupRow(st.gid);
       if (!g || g.owner_id !== id) return ack({ error: 'Only the group owner can remove people' });
       if (userId === id) return ack({ error: 'You cannot remove yourself' });
-      db.prepare('INSERT OR IGNORE INTO group_bans(group_id,user_id) VALUES(?,?)').run(g.id, userId);
+      if (ban) db.prepare('INSERT OR IGNORE INTO group_bans(group_id,user_id) VALUES(?,?)').run(g.id, userId);
       const sk = S(userId); if (sk) sk.gpass.delete(g.id);
-      if (gidOf(userId) === g.id) { emitTo(userId, 'group:kicked', { groupId: g.id, reason: 'The owner removed you from ' + g.name }); leaveGroup(userId); }
+      if (gidOf(userId) === g.id) { emitTo(userId, 'group:kicked', { groupId: g.id, reason: (ban ? 'The owner banned you from ' : 'The owner removed you from ') + g.name }); leaveGroup(userId); }
       ack({ ok: true });
     });
     // Group live: start / camera on-off / stop. Only group members, only one live per person.

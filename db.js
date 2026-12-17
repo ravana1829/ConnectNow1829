@@ -119,6 +119,10 @@ CREATE TABLE IF NOT EXISTS groups(
 CREATE INDEX IF NOT EXISTS idx_groups_owner ON groups(owner_id);
 CREATE TABLE IF NOT EXISTS group_bans(group_id INTEGER NOT NULL, user_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY(group_id, user_id));
 `);
+// Group settings made by the owner: a short description and the chat background theme.
+{ const gc = db.prepare('PRAGMA table_info(groups)').all().map((c) => c.name);
+  if (!gc.includes('description')) db.exec("ALTER TABLE groups ADD COLUMN description TEXT NOT NULL DEFAULT ''");
+  if (!gc.includes('theme')) db.exec("ALTER TABLE groups ADD COLUMN theme TEXT NOT NULL DEFAULT 'default'"); }
 if (!db.prepare('PRAGMA table_info(group_messages)').all().some((c) => c.name === 'group_id')) db.exec('ALTER TABLE group_messages ADD COLUMN group_id INTEGER');
 db.exec('CREATE INDEX IF NOT EXISTS idx_group_messages_group ON group_messages(group_id, id)');
 if (!db.prepare('PRAGMA table_info(group_messages)').all().some((c) => c.name === 'media')) db.exec('ALTER TABLE group_messages ADD COLUMN media TEXT'); // JSON {url, kind}

@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
 const db = require('../db');
+const jwt = require('jsonwebtoken');
 const { sign, auth } = require('../middleware');
 const { httpErr, clean, selfUser, getUser, newCode, getSettings, googleClientId } = require('../lib');
 const { recordLogin } = require('../lib/devices');
@@ -59,6 +60,41 @@ function userByKey(id, key) {
   }
   return null;
 }
+// ---- restore pass: "Continue as" still works after the online database was wiped ----
+// A signed copy of the basic profile (guest and Google accounts only), kept in the browser next to the device key.
+// It only rebuilds an account that is completely gone from the server (same uid); it never opens an account that
+// still exists, so "✕" on the login page, an expired key, a deletion or a ban are not undone by it.
+const RP_DAYS = 180;
+function restorePass(u) {
+  if (!u || u.role !== 'user' || u.deleted || !(u.is_guest || u.google_sub)) return null;
+  return jwt.sign({ t: 'rp', id: u.id, uid: u.uid, p: { n: u.display_name, tag: u.tag, av: u.avatar, g: u.gender, age: u.age, c: u.country || null, l: u.language || null,
+    em: u.is_guest ? null : u.email, gs: u.google_sub || null, guest: u.is_guest ? 1 : 0 } }, process.env.JWT_SECRET, { expiresIn: RP_DAYS + 'd' });
+}
+function restoreFromPass(rp, id, key) {
+  let x; try { x = jwt.verify(String(rp || ''), process.env.JWT_SECRET); } catch { return null; }
+  if (x.t !== 'rp' || x.id !== (parseInt(id) || 0) || !x.uid || !x.p) return null;
+  if (typeof key !== 'string' || key.length < 30 || key.length > 100) return null;
+  if (db.prepare('SELECT 1 FROM users WHERE uid=?').get(x.uid)) return null; // the account still exists: normal rules apply
+  const p = x.p;
+  let u = p.gs ? db.prepare('SELECT * FROM users WHERE google_sub=?').get(p.gs) : null; // signed in with Google again meanwhile
+  if (u && (u.deleted || u.role !== 'user')) return null;
+  if (!u) {
+    let tag = String(p.tag || ''); // same Name#tag if still free
+    if (!/^\d{4}$/.test(tag) || db.prepare('SELECT 1 FROM users WHERE display_name=? AND tag=?').get(p.n, tag)) {
+      let tries = 0; do { tag = String(1000 + crypto.randomInt(9000)); tries++; } while (db.prepare('SELECT 1 FROM users WHERE display_name=? AND tag=?').get(p.n, tag) && tries < 50);
+    }
+    const email = p.em && !db.prepare('SELECT 1 FROM users WHERE email=?').get(p.em) ? p.em : null;
+    const freeId = !db.prepare('SELECT 1 FROM users WHERE id=?').get(x.id); // keep the same id when nobody has it
+    const cols = ['uid', 'email', 'is_guest', 'google_sub', 'display_name', 'tag', 'age', 'gender', 'avatar', 'country', 'language', 'free_left', 'ref_code'];
+    const vals = [x.uid, email, p.guest ? 1 : 0, p.gs, p.n, tag, p.age, p.g || 'hidden', p.av || '😀', p.c, p.l, getSettings().free_connections, newCode(8)];
+    if (freeId) { cols.unshift('id'); vals.unshift(x.id); }
+    const i = db.prepare(`INSERT INTO users(${cols.join(',')}) VALUES(${cols.map(() => '?').join(',')})`).run(...vals);
+    u = getUser(freeId ? x.id : Number(i.lastInsertRowid));
+  }
+  db.prepare('INSERT OR IGNORE INTO device_keys(user_id, key_hash) VALUES(?,?)').run(u.id, keyHash(key));
+  return u;
+}
+router.get('/restore-pass', auth, (req, res) => res.json({ rp: restorePass(req.user) }));
 const resumeLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many attempts. Try again in 15 minutes.' } });
 
 router.post('/guest', limiter, (req, res) => {
@@ -75,12 +111,17 @@ function issueKey(req, res) {
 router.post('/device-key', auth, limiter, issueKey);
 router.post('/guest-key', auth, limiter, issueKey);
 function resume(req, res) {
-  const k = userByKey(req.body.id, req.body.key);
+  let k = userByKey(req.body.id, req.body.key);
+  if (!k) { // the server lost this account (database wiped): rebuild it from the signed restore pass
+    const u = restoreFromPass(req.body.rp, req.body.id, req.body.key);
+    if (u) { k = userByKey(u.id, req.body.key); if (k) k.restored = true; }
+  }
   if (!k) throw httpErr(401, 'This account can no longer be opened from this device. Please log in again.');
   if (k.u.banned) throw httpErr(403, 'Your account is suspended. ' + (k.u.ban_reason || ''));
   db.prepare("UPDATE device_keys SET last_used=datetime('now') WHERE id=?").run(k.keyId);
   db.prepare("UPDATE users SET last_seen=datetime('now') WHERE id=?").run(k.u.id);
-  recordLogin(req, k.u, k.u.is_guest ? 'guest' : 'device'); reply(res, getUser(k.u.id));
+  recordLogin(req, k.u, k.u.is_guest ? 'guest' : 'device');
+  const u = getUser(k.u.id); res.json({ token: sign(u), user: selfUser(u), restored: !!k.restored, rp: restorePass(u) });
 }
 router.post('/device-resume', resumeLimiter, resume);
 router.post('/guest-resume', resumeLimiter, resume);

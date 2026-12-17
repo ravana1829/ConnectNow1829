@@ -15,7 +15,7 @@ const CN = (() => {
     try { res = await fetch(SERVER + '/api' + path, { method: opts.method || 'GET', headers, body: opts.body ? JSON.stringify(opts.body) : undefined }); }
     catch { throw new Error('Cannot reach the server. Check your internet / make sure the server is running.'); }
     const data = await res.json().catch(() => ({}));
-    if ((res.status === 401 || res.status === 403) && token() && path !== '/auth/login') { if (/suspended|expired|login/i.test(data.error || '')) { logout(data.error); } }
+    if ((res.status === 401 || res.status === 403) && token() && path !== '/auth/login' && !S.booting) { if (/suspended|expired|login/i.test(data.error || '')) { logout(data.error); } }
     if (!res.ok) throw Object.assign(new Error(data.error || 'Something went wrong'), { data, status: res.status });
     return data;
   }
@@ -53,7 +53,8 @@ const CN = (() => {
     const row = { id: u.id, name: u.displayName, tag: u.tag, avatar: u.avatar, kind, pk: !!old.pk, pkAsked: !!old.pkAsked, ...(extra || {}) };
     if (key || old.key) row.key = key || old.key; // one-click "Continue as" key for this device
     if (kind !== 'guest') row.email = u.email || '';
-    if (u.role && u.role !== 'user') delete row.key; // staff always use their password
+    if (!row.rp && old.rp) row.rp = old.rp; // signed restore pass: rebuilds the account if the server lost it
+    if (u.role && u.role !== 'user') { delete row.key; delete row.rp; } // staff always use their password
     saveAccounts([row, ...list.filter((x) => x.id !== u.id)]);
   }
   const forgetAccount = (id) => saveAccounts(accounts().filter((x) => x.id !== id));
@@ -338,7 +339,11 @@ const CN = (() => {
       // One click: the device key opens the account straight away (guest or Gmail).
       if (a.key) {
         return busy(btn, async () => {
-          try { finish(await api('/auth/device-resume', { method: 'POST', body: { id: a.id, key: a.key, deviceId: deviceId() } }), null, null, true); }
+          try {
+            const r = await api('/auth/device-resume', { method: 'POST', body: { id: a.id, key: a.key, rp: a.rp, deviceId: deviceId() } });
+            if (r.user.id !== a.id) forgetAccount(a.id); // rebuilt under a new number
+            finish(r, null, { key: a.key, ...(r.rp ? { rp: r.rp } : {}) }, true);
+          }
           catch (er) {
             if (er.status !== 401) return toast(er.message, 'error');
             // The server does not know this device any more (logged out everywhere, or the account is gone).
@@ -648,6 +653,8 @@ const CN = (() => {
     if (S.user && S.user.role === 'user' && !(accounts().find((x) => x.id === S.user.id) || {}).key) {
       api('/auth/device-key', { method: 'POST', body: {} }).then((r) => rememberAccount(S.user, r.guestKey)).catch(() => {});
     }
+    // Keep this device's restore pass fresh (guest and Google accounts).
+    if (S.user && S.user.role === 'user') { const uid = S.user.id; api('/auth/restore-pass').then((r) => { if (r.rp) flagAccount(uid, { rp: r.rp }); }).catch(() => {}); }
     // A group invite link looks like /app.html?g=<code>: open that group (after login if needed).
     const invite = new URLSearchParams(location.search).get('g');
     if (invite) { history.replaceState(null, '', location.pathname + '#/group'); return go('group', { slug: invite }); }
@@ -688,15 +695,30 @@ const CN = (() => {
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
     applyLang();
     if (token()) {
-      try { await refresh(); return start(); }
+      S.booting = true;
+      try { await refresh(); S.booting = false; return start(); }
       catch (e) {
+        S.booting = false;
         // Forget the saved login only when the server says it is no longer valid (expired, suspended, deleted).
         // A network or server problem keeps the user logged in and offers a retry instead.
-        if (e.status === 401 || e.status === 403) localStorage.removeItem('cn_token');
-        else return offlineScreen(e.message);
+        if (e.status === 401 || e.status === 403) {
+          if (e.status === 401 && await silentResume()) return start(); // the server lost the account: rebuild it, straight Home
+          localStorage.removeItem('cn_token');
+        } else return offlineScreen(e.message);
       }
     }
     authScreen();
+  }
+  // Logged in on this device, but the server says the login is no longer valid: if this browser has the account's
+  // device key + restore pass, open it again quietly instead of showing the login page.
+  async function silentResume() {
+    let id = 0; try { id = JSON.parse(atob(token().split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).id; } catch { return false; }
+    const a = accounts().find((x) => x.id === id); if (!a || !a.key) return false;
+    try {
+      const r = await api('/auth/device-resume', { method: 'POST', body: { id: a.id, key: a.key, rp: a.rp, deviceId: deviceId() } });
+      localStorage.setItem('cn_token', r.token); if (r.user.id !== a.id) forgetAccount(a.id);
+      rememberAccount(r.user, a.key, r.rp ? { rp: r.rp } : null); S.user = r.user; return true;
+    } catch { return false; }
   }
   function offlineScreen(msg) {
     $('#app-shell').hidden = true; const box = $('#auth'); box.hidden = false;

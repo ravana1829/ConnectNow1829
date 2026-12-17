@@ -133,14 +133,62 @@ const CN = (() => {
 
   // ---------- router ----------
   const screens = {};
-  async function go(name, params) {
+  // ---------- Back button (phone back / browser ←) works like an app ----------
+  // Home → back leaves the website. Main pages → back → Home. Inner pages → back → the page they were opened from
+  // (Profile → Settings → back → Profile → back → Home → back → out). Popups close first. A running live / call asks first.
+  // How: the browser keeps only two entries for the app (a "root" one under the current page). Back lands on the root
+  // entry; we decide where to go, show it, and put the page entry back on top.
+  const MAIN_PAGES = new Set(['home', 'text', 'video', 'lives', 'live-host', 'group', 'me']);
+  S.nav = []; // where back goes: [{ name, params }], first is always Home
+  function navPlace(name, params) {
+    const here = { name, params };
+    if (name === 'home') S.nav = [here];
+    else if (MAIN_PAGES.has(name)) S.nav = [{ name: 'home' }, here];
+    else { const i = S.nav.findIndex((x) => x.name === name); if (i > 0) S.nav = S.nav.slice(0, i); if (!S.nav.length) S.nav = [{ name: 'home' }]; S.nav.push(here); }
+  }
+  function setHash(name) {
+    const h = '#/' + name;
+    if (!history.state || history.state.cn !== 'page') history.pushState({ cn: 'page' }, '', h); // (re)arm: an entry to come back from
+    else if (location.hash !== h) history.replaceState({ cn: 'page' }, '', h);
+    else return;
+    window.dispatchEvent(new HashChangeEvent('hashchange')); // popups that close when the page changes
+  }
+  function armBack() { if (!history.state || history.state.cn !== 'page') { history.replaceState({ cn: 'root' }, '', location.hash); history.pushState({ cn: 'page' }, '', location.hash); } }
+  // An open popup / panel is closed first (true = something was closed).
+  function closeTopOverlay() {
+    const tap = (el) => { if (el) el.click(); return !!el; };
+    const lock = $$('.mx-lock').pop(); if (lock) { const b = lock.querySelector('[data-x], [data-l="no"], [data-not]'); if (b) b.click(); else lock.remove(); return true; }
+    if (tap($('.mx-cam [data-c="close"]'))) return true;
+    const view = $('.mx-view'); if (view) { if (!tap(view.querySelector('[data-v="close"]'))) view.remove(); return true; }
+    if (tap($('.gs [data-gsx]'))) return true;
+    const pop = $$('.mx-pop').find((p) => !p.hidden); if (pop) { pop.hidden = true; return true; }
+    const gd = $('#gdrop'); if (gd && !gd.hidden) return tap($('[data-gtoggle]'));
+    const gifts = $('#gifts'); if (gifts && !gifts.hidden) return tap($('#bgift'));
+    if ($('#panel.open')) return tap($('#ptog'));
+    return false;
+  }
+  window.addEventListener('popstate', (e) => {
+    if (!S.user || $('#app-shell').hidden) return; // login page: the browser's normal back
+    if (e.state && e.state.cn === 'page') return;
+    const rearm = () => history.pushState({ cn: 'page' }, '', '#/' + (S.screen || 'home'));
+    if (closeTopOverlay()) return rearm();
+    if (S.screen === 'home' && S.nav.length <= 1) { history.back(); return; } // Home: leave the website
+    const msg = S.leaveAsk && S.leaveAsk();
+    if (msg && !confirm(msg)) return rearm();
+    S.nav.pop(); const to = S.nav[S.nav.length - 1] || { name: 'home' };
+    rearm(); go(to.name, to.params, { back: true });
+  });
+
+  async function go(name, params, opts = {}) {
     const navigation = ++S.navigation;
+    if (!opts.back) navPlace(name, params);
+    S.leaveAsk = null; // the new page sets its own "are you sure?" question
     const cleanup = S.cleanup;
     S.cleanup = null;
     if (cleanup) { try { await cleanup(); } catch { /* ignore */ } }
     if (navigation !== S.navigation) return;
     if (S.screen !== name) S.prevScreen = S.screen; // for the Back button on profile pages
-    S.screen = name; location.hash = '#/' + name;
+    S.screen = name; setHash(name);
     // Every screen keeps the sidebar / bottom tabs visible now (add a name here to hide them on a screen).
     const fullscreen = [].includes(name);
     $('#tabs').hidden = fullscreen;
@@ -676,8 +724,8 @@ const CN = (() => {
     if (S.user && S.user.role === 'user') { const uid = S.user.id; api('/auth/restore-pass').then((r) => { if (r.rp) flagAccount(uid, { rp: r.rp }); }).catch(() => {}); }
     // A group invite link looks like /app.html?g=<code>: open that group (after login if needed).
     const invite = new URLSearchParams(location.search).get('g');
-    if (invite) { history.replaceState(null, '', location.pathname + '#/group'); return go('group', { slug: invite }); }
-    const n = (location.hash.replace('#/', '') || 'home'); go(screens[n] ? n : 'home');
+    if (invite) { history.replaceState(null, '', location.pathname + '#/group'); armBack(); return go('group', { slug: invite }); }
+    const n = (location.hash.replace('#/', '') || 'home'); armBack(); go(screens[n] ? n : 'home');
     setTimeout(askCameraOnce, 1500);
   }
 

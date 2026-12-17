@@ -317,6 +317,7 @@
         if (isVideo) vline('You:', '', true, media); else bubble('', true, media);
       };
       if (isVideo) CN.media.attach($('#vf'), $('#vi'), { scope: 'video', send: sendMedia, liveVideo: () => (media ? $('#lv') : null) }); else CN.media.attach($('#mf'), mi, { scope: 'chat', send: sendMedia });
+      S.leaveAsk = () => (partner ? (isVideo ? 'Leave this video call?' : 'Leave this chat?') : null);
       const unkeep = isVideo ? keepCamera({ get: () => media, set: (s) => { media = s; $('#lv').srcObject = s; }, peers: () => (peer ? [peer] : []) }) : () => {};
       const closePeer = () => { if (peer) { peer.close(); peer = null; } clearInterval(tick); };
       const onMatched = (m) => { if (active) connected(m); };
@@ -666,6 +667,7 @@
       await emit('group:live-stop'); stageUpdate(); drawList();
     }
     $('#mx').onclick = () => endMyLive();
+    S.leaveAsk = () => (mine ? 'Leaving ends your live in the community. Continue?' : null);
     // Phone camera taken by the camera app / photo picker: viewers see "camera off" meanwhile, then it comes back by itself.
     let autoOff = false;
     const unkeep = keepCamera({ hint: 'detail', get: () => mine && mine.stream, set: (s) => { if (!mine) return stopStream(s); mine.stream = s; $('#mv').srcObject = s; },
@@ -752,6 +754,7 @@
       <div class="vc-chat lv-chat"><div class="vc-msgs" id="msgs" aria-live="polite"></div><div id="mfwrap" hidden>${chatForm('Reply to your viewers…')}</div></div>
       <div class="lv-ctrl"><button class="lv-btn start" id="bstart">▶ Start</button><button class="lv-btn stop" id="bstop">⏸ Stop</button><button class="lv-btn end" id="bend">⏹ End Live</button></div></div>`;
     $('#lv').srcObject = stream; const line = liveUi($('#msgs'), $('#vc'));
+    S.leaveAsk = () => (liveId ? 'End your live?' : null);
     $('#mf').onsubmit = sendComment(line); liveMedia(() => $('#lv'));
     // Camera app / photo picker on a phone: viewers see "paused" (not a black screen); it continues by itself when you are back.
     let autoPaused = false;

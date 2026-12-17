@@ -127,7 +127,16 @@
     document.body.appendChild(box); box.querySelector('[data-l="go"]').focus();
   }
 
-  function attach(form, input, { scope, send }) {
+  // While your camera is live, "Camera" takes the photo from that live video: opening the phone's camera app
+  // would take the camera away from the live and viewers would see a black screen.
+  function snapshot(vid) {
+    return new Promise((ok) => {
+      const c = document.createElement('canvas'); c.width = vid.videoWidth; c.height = vid.videoHeight;
+      c.getContext('2d').drawImage(vid, 0, 0);
+      c.toBlob((b) => ok(b ? new File([b], 'live-photo.jpg', { type: 'image/jpeg' }) : null), 'image/jpeg', 0.9);
+    });
+  }
+  function attach(form, input, { scope, send, liveVideo }) {
     if (!S.user || !form || !input || form.querySelector('.mx-tools')) return;
     const wrap = document.createElement('div'); wrap.className = 'mx-wrap'; input.replaceWith(wrap); wrap.appendChild(input);
     const tools = document.createElement('div'); tools.className = 'mx-tools';
@@ -156,6 +165,8 @@
       if (a.dataset.a === 'video') return sendFile(await pickFile('video/mp4,video/webm,video/quicktime'));
       if (a.dataset.a === 'file') return sendFile(await pickFile('image/gif,image/webp'), 'gif');
       if (a.dataset.a === 'camera') {
+        const lv = liveVideo && liveVideo();
+        if (lv && lv.videoWidth) { toast('📸 Photo from your live camera'); return sendFile(await snapshot(lv)); }
         if (!isPhone()) return sendFile(await webcam());
         const photo = confirm('Take a photo?\n\nOK = Photo · Cancel = Record a video');
         return sendFile(await pickFile(photo ? 'image/*' : 'video/*', 'user'));

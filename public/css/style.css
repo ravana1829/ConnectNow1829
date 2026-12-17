@@ -804,3 +804,7 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 .fr-bits{display:inline-block;margin-top:2px}
 .cm-findall{display:block;width:100%;margin-top:8px;padding:9px 10px;border-radius:10px;border:1px dashed rgba(255,255,255,.2);background:transparent;color:var(--muted,#94a3b8);font:inherit;font-size:.85rem;cursor:pointer;text-align:left}
 .cm-findall:hover{color:#fff;border-color:rgba(45,212,191,.5)}
+
+.cam-off .mx-lock-ic{font-size:28px}
+.cam-off .cam-off-t{margin:4px 0 0;font-size:.85rem}
+.cam-off .mx-lock-warn{text-align:left}

@@ -648,6 +648,37 @@ const CN = (() => {
     const invite = new URLSearchParams(location.search).get('g');
     if (invite) { history.replaceState(null, '', location.pathname + '#/group'); return go('group', { slug: invite }); }
     const n = (location.hash.replace('#/', '') || 'home'); go(screens[n] ? n : 'home');
+    setTimeout(askCameraOnce, 1500);
+  }
+
+  // Once per browser, after login: ask for camera + microphone up front, so Random Video / Live start straight away.
+  // (Photos and files never need a permission on the web: the phone's picker or the computer's file window opens instead.)
+  async function askCameraOnce() {
+    try { if (localStorage.getItem('cn_cam_asked')) return; } catch { return; }
+    if (!S.user || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.isSecureContext) return;
+    try { // already allowed or blocked: nothing to ask
+      const [c, m] = await Promise.all(['camera', 'microphone'].map((name) => navigator.permissions.query({ name }).then((p) => p.state)));
+      if (c !== 'prompt' && m !== 'prompt') { localStorage.setItem('cn_cam_asked', '1'); return; }
+    } catch { /* some browsers cannot tell: ask */ }
+    if (document.querySelector('.mx-lock')) return setTimeout(askCameraOnce, 3000); // another popup is open
+    localStorage.setItem('cn_cam_asked', '1');
+    const box = document.createElement('div'); box.className = 'mx-lock'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true');
+    box.innerHTML = `<div class="mx-lock-card"><div class="mx-lock-ic">📷🎤</div><h3>Allow camera &amp; microphone</h3>
+      <p>Needed for Random Video and Public Live. Your browser will ask once, then video chats start straight away.</p>
+      <button type="button" class="btn block" data-l="go">Allow</button><button type="button" class="btn sec block mt" data-l="no">Later</button></div>`;
+    document.body.appendChild(box);
+    box.onclick = async (e) => {
+      if (e.target === box || e.target.closest('[data-l="no"]')) return box.remove();
+      if (!e.target.closest('[data-l="go"]')) return;
+      box.remove();
+      try {
+        const st = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        st.getTracks().forEach((t) => t.stop()); // only the permission was needed
+        toast('Camera and microphone allowed 👍', 'success');
+      } catch (er) {
+        toast(er && er.name === 'NotAllowedError' ? 'Blocked. You can allow it later from the 🔒 icon next to the address.' : 'No camera or microphone found.', 'error');
+      }
+    };
   }
   async function boot() {
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

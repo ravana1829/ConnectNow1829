@@ -20,6 +20,38 @@
     return st;
   }
 
+  // ---------- camera / microphone refused ----------
+  // A popup instead of an error card. home: after a few seconds it goes to the Home page by itself.
+  // Every visit to a video / live page asks the browser again. Only if the person pressed "Block" does the browser
+  // stop asking (a browser rule no website can change), so then the popup shows how to allow it again.
+  async function camBlocked() {
+    try { const q = await Promise.all(['camera', 'microphone'].map((name) => navigator.permissions.query({ name }))); return q.some((s) => s.state === 'denied'); }
+    catch { return false; }
+  }
+  async function camDenied(err, { home = true } = {}) {
+    document.querySelectorAll('.cam-off').forEach((x) => x.remove());
+    const none = err && (err.name === 'NotFoundError' || err.name === 'NotReadableError' || err.name === 'OverconstrainedError');
+    const blocked = !none && await camBlocked();
+    const phone = matchMedia('(pointer: coarse)').matches;
+    const steps = phone ? 'Tap <b>⋮</b> (or the <b>🔒</b> icon) → <b>Site settings</b> → <b>Camera</b> and <b>Microphone</b> → <b>Allow</b>.'
+      : 'Click the <b>🔒</b> icon next to the website address → turn on <b>Camera</b> and <b>Microphone</b>.';
+    // home: go to the Home page straight away, then show the message on top of it
+    if (home) { go('home'); await new Promise((ok) => setTimeout(ok, 400)); }
+    const box = document.createElement('div'); box.className = 'mx-lock cam-off'; box.setAttribute('role', 'alertdialog'); box.setAttribute('aria-modal', 'true');
+    box.innerHTML = `<div class="mx-lock-card"><div class="mx-lock-ic">📷</div>
+      <h3>${none ? 'Camera not available' : 'Camera &amp; microphone are off'}</h3>
+      <p>${none ? 'No camera was found, or another app is using it. Close the other app and try again.' : 'Video chat and lives need your camera and microphone. Please allow them next time.'}</p>
+      ${blocked ? `<p class="mx-lock-warn">They are blocked for this website. ${steps}</p>` : ''}
+      <button type="button" class="btn" data-x>OK</button></div>`;
+    document.body.appendChild(box);
+    // Closes with OK / a tap outside / leaving the page. Not blocked: also by itself after 5 s
+    // (blocked stays until OK, so there is time to read the steps).
+    const close = () => { clearTimeout(t); window.removeEventListener('hashchange', close); box.remove(); };
+    const t = blocked ? 0 : setTimeout(close, 5000);
+    box.onclick = (e) => { if (e.target === box || e.target.closest('[data-x]')) close(); };
+    window.addEventListener('hashchange', close);
+  }
+
   // Chrome / Edge start a call at a very low bitrate and climb slowly, so the first seconds look blurry.
   // These SDP hints make the video start at a good bitrate and never drop below a floor (other browsers ignore them).
   function boostSdp(sdp, startKbps, minKbps) {
@@ -79,18 +111,55 @@
   const perViewerBitrate = (n) => Math.max(1000000, Math.min(2500000, Math.floor(LIVE_UPLOAD_BUDGET / Math.max(1, n))));
   const retuneLive = (peers) => { const b = perViewerBitrate(peers.size); peers.forEach((p) => p.setMaxBitrate(b)); };
 
+  // ---------- keep the camera alive ----------
+  // Phones stop a page's camera when another app takes it (the camera app, the photo picker) or the page goes to the
+  // background, and viewers then see a black screen. keepCamera notices, gets the camera again when the page is back,
+  // and swaps the new tracks into every open connection (no reconnect, the live / call simply continues).
+  // get(): current stream · set(s): store + show the new one · peers(): open makePeer()s
+  // away() / back(): optional, the page went to the background / came back (lives show "be right back").
+  function keepCamera({ get, set, peers, hint, away, back }) {
+    let busyNow = false, isAway = false;
+    const dead = (st) => st.getTracks().some((t) => t.readyState === 'ended');
+    async function check() {
+      if (document.hidden || busyNow) return;
+      const st = get();
+      if (st && dead(st)) {
+        busyNow = true;
+        try {
+          const fresh = await getCamera(hint);
+          const on = (kind) => st.getTracks().filter((t) => t.kind === kind).every((t) => t.enabled); // keep "camera off" / paused as it was
+          fresh.getTracks().forEach((t) => { t.enabled = on(t.kind); });
+          for (const p of peers()) {
+            for (const tr of p.pc.getTransceivers()) {
+              const kind = tr.receiver && tr.receiver.track && tr.receiver.track.kind, nt = kind && fresh.getTracks().find((t) => t.kind === kind);
+              if (nt && tr.sender && tr.currentDirection !== 'stopped') await tr.sender.replaceTrack(nt).catch(() => {});
+            }
+          }
+          stopStream(st); set(fresh);
+        } catch { toast('Your camera could not restart. Please check the camera permission.', 'error'); }
+        finally { busyNow = false; }
+      }
+      if (isAway) { isAway = false; if (back) back(); }
+    }
+    const onVis = () => { if (document.hidden) { if (get() && !isAway) { isAway = true; if (away) away(); } } else check(); };
+    document.addEventListener('visibilitychange', onVis); window.addEventListener('focus', check);
+    const timer = setInterval(check, 2000); // another app took the camera while this page stayed open
+    return () => { document.removeEventListener('visibilitychange', onVis); window.removeEventListener('focus', check); clearInterval(timer); };
+  }
+
   // ---------- random text / video chat ----------
   // One page for the whole flow: it opens straight on the chat (or video) view with a Start button.
   // Start -> "looking for someone" -> connected -> Next / Stop, all without leaving the page.
   function chatScreen(mode) {
     return async (v) => {
       const isVideo = mode === 'video'; let partner = null, peer = null, media = null, tick = null, active = true;
+      if (isVideo) { try { media = await getCamera(); } catch (e) { v.innerHTML = ''; camDenied(e); return; } }
       v.innerHTML = `<div class="rc ${isVideo ? 'rc-video' : 'rc-text'}">
         ${isVideo
           ? '<div class="vids rc-vids"><video id="rv" autoplay playsinline></video><video id="lv" class="me" autoplay playsinline muted></video><div class="ov" id="vov" hidden></div><div class="rc-overlay" id="vst"></div><div class="vc-chat" id="vchat" hidden><div class="vc-msgs" id="vmsgs" aria-live="polite"></div><form class="vc-form" id="vf"><input id="vi" maxlength="300" placeholder="Say something…" autocomplete="off"><button class="vc-send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 20.4l17.45-7.48a1 1 0 000-1.84L3.4 3.6a.99.99 0 00-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"/></svg></button></form></div></div>'
           : '<div class="chatbox wa"><div class="wa-head" id="chead" hidden></div><div class="msgs" id="msgs" aria-live="polite"></div></div><form class="row mt rc-form wa-form" id="mf"><input id="mi" maxlength="500" placeholder="Press Start to chat" autocomplete="off" disabled><button class="wa-send" id="send" aria-label="Send" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 20.4l17.45-7.48a1 1 0 000-1.84L3.4 3.6a.99.99 0 00-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"/></svg></button></form>'}
         <div class="ctrl rc-ctrl" id="ctrl"></div></div>`;
-      const ctrl = $('#ctrl');
+      const ctrl = $('#ctrl'); if (media) $('#lv').srcObject = media;
       const msgs = $('#msgs'), mi = $('#mi'), send = $('#send'), chead = $('#chead');
       // WhatsApp-style bubble: text plus the time it was sent / received.
       // media: a photo / video / GIF (Gmail users), shown above the text.
@@ -111,7 +180,7 @@
       async function search() {
         if (isVideo && !media) {
           try { media = await getCamera(); $('#lv').srcObject = media; }
-          catch { return toast('Camera and microphone permission is needed for video chat.', 'error'); }
+          catch (e) { return camDenied(e); }
         }
         const r = await emit('queue:join', { mode }); if (r.error) return toast(r.error, 'error');
         if (partner) return; // already matched while we were waiting for the reply
@@ -145,7 +214,8 @@
         const r = await emit('chat:msg', { media }); if (r.error) return toast(r.error, 'error');
         if (isVideo) vline('You:', '', true, media); else bubble('', true, media);
       };
-      if (isVideo) CN.media.attach($('#vf'), $('#vi'), { scope: 'video', send: sendMedia }); else CN.media.attach($('#mf'), mi, { scope: 'chat', send: sendMedia });
+      if (isVideo) CN.media.attach($('#vf'), $('#vi'), { scope: 'video', send: sendMedia, liveVideo: () => (media ? $('#lv') : null) }); else CN.media.attach($('#mf'), mi, { scope: 'chat', send: sendMedia });
+      const unkeep = isVideo ? keepCamera({ get: () => media, set: (s) => { media = s; $('#lv').srcObject = s; }, peers: () => (peer ? [peer] : []) }) : () => {};
       const closePeer = () => { if (peer) { peer.close(); peer = null; } clearInterval(tick); };
       const onMatched = (m) => { if (active) connected(m); };
       const onMsg = ({ text, media }) => { if (!partner) return; if (isVideo) vline(`${esc(partner.avatar)} ${esc(partner.displayName)}:`, text, false, media); else bubble(text, false, media); };
@@ -158,7 +228,7 @@
       const onErr = ({ error }) => { toast(error, 'error'); idle(error); };
       sock().on('chat:matched', onMatched); sock().on('chat:msg', onMsg); sock().on('rtc:signal', onSignal); sock().on('chat:ended', onEnded); sock().on('chat:error', onErr); sock().on('wallet:changed', refreshCounters);
       idle();
-      return async () => { active = false; closePeer(); stopStream(media); sock().off('chat:matched', onMatched); sock().off('chat:msg', onMsg); sock().off('rtc:signal', onSignal); sock().off('chat:ended', onEnded); sock().off('chat:error', onErr); sock().off('wallet:changed', refreshCounters); await emit('chat:leave'); };
+      return async () => { active = false; unkeep(); closePeer(); stopStream(media); sock().off('chat:matched', onMatched); sock().off('chat:msg', onMsg); sock().off('rtc:signal', onSignal); sock().off('chat:ended', onEnded); sock().off('chat:error', onErr); sock().off('wallet:changed', refreshCounters); await emit('chat:leave'); };
     };
   }
   screens.text = chatScreen('text'); screens.video = chatScreen('video');
@@ -261,7 +331,7 @@
     if (r.staff && r.hasMore) olderButton();
     box.scrollTop = box.scrollHeight;
     $('#mf').onsubmit = async (e) => { e.preventDefault(); const t = $('#mi').value.trim(); if (!t) return; $('#mi').value = ''; draw({ user: me, text: t }); const x = await emit('group:msg', { text: t }); if (x.error) toast(x.error, 'error'); else if (x.id > lastId) lastId = x.id; };
-    CN.media.attach($('#mf'), $('#mi'), { scope: 'group', send: async ({ media }) => {
+    CN.media.attach($('#mf'), $('#mi'), { scope: 'group', liveVideo: () => (mine ? $('#mv') : null), send: async ({ media }) => {
       const x = await emit('group:msg', { media }); if (x.error) return toast(x.error, 'error');
       draw({ id: x.id, user: me, media, t: new Date().toISOString() });
     } });
@@ -403,7 +473,7 @@
     const stageUpdate = () => { $('#stage').hidden = !mine && !watching; $('#wtile').hidden = !watching; $('#mtile').hidden = !mine; if (mine) $('#mviews').textContent = '👁 ' + mine.peers.size; };
     async function toggleMyCam() {
       if (!mine) {
-        let stream; try { stream = await getCamera('detail'); } catch { return toast('Camera and microphone permission is needed to go live.', 'error'); }
+        let stream; try { stream = await getCamera('detail'); } catch (e) { return camDenied(e, { home: false }); }
         const x = await emit('group:live-start'); if (x.error) { stopStream(stream); return toast(x.error, 'error'); }
         mine = { stream, cam: true, peers: new Map() }; $('#mv').srcObject = stream; $('#moff').hidden = true;
         toast('You are live in the community', 'success');
@@ -419,6 +489,12 @@
       await emit('group:live-stop'); stageUpdate(); drawList();
     }
     $('#mx').onclick = () => endMyLive();
+    // Phone camera taken by the camera app / photo picker: viewers see "camera off" meanwhile, then it comes back by itself.
+    let autoOff = false;
+    const unkeep = keepCamera({ hint: 'detail', get: () => mine && mine.stream, set: (s) => { if (!mine) return stopStream(s); mine.stream = s; $('#mv').srcObject = s; },
+      peers: () => (mine ? [...mine.peers.values()] : []),
+      away: () => { if (mine && mine.cam) { autoOff = true; emit('group:cam', { on: false }); } },
+      back: () => { if (autoOff && mine && mine.cam) emit('group:cam', { on: true }); autoOff = false; } });
     const closeWatch = () => { if (!watching) return; if (watching.peer) watching.peer.close(); watching = null; $('#wv').srcObject = null; stageUpdate(); };
     async function watch(hostId) {
       if (watching && watching.hostId === hostId) return $('#wtile').scrollIntoView({ block: 'nearest' });
@@ -461,7 +537,7 @@
     drawList(); loadFriends();
 
     return async () => {
-      Object.entries(events).forEach(([ev, fn]) => sock().off(ev, fn));
+      Object.entries(events).forEach(([ev, fn]) => sock().off(ev, fn)); unkeep();
       document.removeEventListener('click', onDocClick); $$('.gp-top').forEach((b) => b.remove());
       if (mine) { mine.peers.forEach((p) => p.close()); stopStream(mine.stream); mine = null; }
       if (watching && watching.peer) watching.peer.close();
@@ -487,19 +563,24 @@
   }
   const chatForm = (ph) => `<form class="vc-form" id="mf"><input id="mi" maxlength="150" placeholder="${ph}" autocomplete="off"><button class="vc-send" aria-label="Send">${SEND_SVG}</button></form>`;
   // Gmail users: emoji, GIFs, photos and videos in the live chat (the server sends them back to everyone, me too).
-  const liveMedia = () => CN.media.attach($('#mf'), $('#mi'), { scope: 'live', send: async ({ media }) => { const x = await emit('live:comment', { media }); if (x.error) toast(x.error, 'error'); } });
+  const liveMedia = (liveVideo) => CN.media.attach($('#mf'), $('#mi'), { scope: 'live', liveVideo, send: async ({ media }) => { const x = await emit('live:comment', { media }); if (x.error) toast(x.error, 'error'); } });
   const sendComment = (line) => async (e) => { e.preventDefault(); const t = $('#mi').value.trim(); if (!t) return; $('#mi').value = ''; const x = await emit('live:comment', { text: t }); if (x.error) toast(x.error, 'error'); };
 
   screens['live-host'] = async (v) => {
     let stream, peers = new Map(), state = 'preview', liveId = null, thumbTimer = null; // state: preview | live | paused
-    try { stream = await getCamera('detail'); } catch { v.innerHTML = '<div class="card"><p class="err">Camera and microphone permission is needed to go live.</p><button class="btn" data-go="home">Back home</button></div>'; return; }
+    try { stream = await getCamera('detail'); } catch (e) { v.innerHTML = ''; camDenied(e); return; }
     v.innerHTML = `<div class="vids lv-stage"><video id="lv" autoplay playsinline muted></video>
       <div class="lv-top"><span class="lv-badge" id="lvst"></span><span class="lv-count" id="vc">👁 0</span></div>
       <div class="lv-paused" id="lvp" hidden>⏸ Live paused<small>Press Start to continue</small></div>
       <div class="vc-chat lv-chat"><div class="vc-msgs" id="msgs" aria-live="polite"></div><div id="mfwrap" hidden>${chatForm('Reply to your viewers…')}</div></div>
       <div class="lv-ctrl"><button class="lv-btn start" id="bstart">▶ Start</button><button class="lv-btn stop" id="bstop">⏸ Stop</button><button class="lv-btn end" id="bend">⏹ End Live</button></div></div>`;
     $('#lv').srcObject = stream; const line = liveUi($('#msgs'), $('#vc'));
-    $('#mf').onsubmit = sendComment(line); liveMedia();
+    $('#mf').onsubmit = sendComment(line); liveMedia(() => $('#lv'));
+    // Camera app / photo picker on a phone: viewers see "paused" (not a black screen); it continues by itself when you are back.
+    let autoPaused = false;
+    const unkeep = keepCamera({ hint: 'detail', get: () => stream, set: (s) => { stream = s; $('#lv').srcObject = s; }, peers: () => [...peers.values()],
+      away: () => { if (state === 'live') { autoPaused = true; emit('live:pause', { paused: true }); } },
+      back: () => { if (autoPaused && state === 'live') emit('live:pause', { paused: false }); autoPaused = false; } });
     const draw = () => {
       $('#lvst').className = 'lv-badge ' + state; $('#lvst').textContent = { preview: '● Preview · not live yet', live: '● LIVE', paused: '⏸ PAUSED' }[state];
       $('#bstart').disabled = state === 'live'; $('#bstop').disabled = state !== 'live'; $('#bend').disabled = state === 'preview';
@@ -541,7 +622,7 @@
     const onEnded = ({ reason }) => { toast(reason, 'info'); clearInterval(thumbTimer); closePeers(); tracks(true); liveId = null; state = 'preview'; draw(); }; // e.g. an admin stopped it
     sock().on('live:viewer', onViewer); sock().on('live:signal', onSignal); sock().on('live:viewer-left', onLeft); sock().on('live:ended', onEnded);
     draw();
-    return async () => { clearInterval(thumbTimer); sock().off('live:viewer', onViewer); sock().off('live:signal', onSignal); sock().off('live:viewer-left', onLeft); sock().off('live:ended', onEnded); closePeers(); unliveUi.splice(0).forEach((f) => f()); stopStream(stream); if (liveId) await emit('live:end'); };
+    return async () => { unkeep(); clearInterval(thumbTimer); sock().off('live:viewer', onViewer); sock().off('live:signal', onSignal); sock().off('live:viewer-left', onLeft); sock().off('live:ended', onEnded); closePeers(); unliveUi.splice(0).forEach((f) => f()); stopStream(stream); if (liveId) await emit('live:end'); };
   };
   // The menu's "Public Live" opens your own live page directly.
   screens.lives = screens['live-host'];

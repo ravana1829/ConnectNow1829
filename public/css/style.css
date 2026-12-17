@@ -847,3 +847,9 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 .mx-lock-btns{display:flex;flex-direction:column;gap:8px}
 .mx-lock-btns .btn{width:100%}
 .cam-ask .mx-lock-ic{width:auto;padding:0 14px;border-radius:29px;font-size:24px}
+
+.toast{z-index:300}
+.cam-steps{margin:0 0 12px;padding:0 0 0 22px;text-align:left;font-size:.88rem;line-height:1.55;color:var(--ink)}
+.cam-steps li{margin:2px 0}
+.cam-note{text-align:left;font-size:.8rem!important}
+.cam-err{margin:0 0 12px!important;color:#f87171!important;font-weight:600;font-size:.86rem!important}

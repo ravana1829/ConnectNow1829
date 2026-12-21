@@ -879,7 +879,7 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 .ad{display:none;position:relative;box-sizing:border-box;overflow:hidden;align-items:center;justify-content:center;border-radius:12px;min-width:0}
 html.ads-on .ad{display:flex}
 html.ads-on .ad.ad-off{display:none}
-html.ads-test .ad{background:repeating-linear-gradient(135deg,#1a2638 0 10px,#16202f 10px 20px);border:1px dashed #5b6b82;color:#8ea0b8;font-size:.7rem;font-weight:700;letter-spacing:.06em;text-align:center;padding:2px}
+html.ads-test .ad{background:rgba(34,197,94,.22);border:2px solid #22c55e;color:#bbf7d0;box-shadow:0 0 12px rgba(34,197,94,.45);font-size:.7rem;font-weight:700;letter-spacing:.06em;text-align:center;padding:2px}
 html.ads-test .ad::before{content:"AD · " attr(data-ad)}
 .ad-wrap{display:flex;gap:10px;align-items:stretch;min-width:0}
 .ad-wrap>.chatbox,.ad-wrap>.vids{flex:1;min-width:0}

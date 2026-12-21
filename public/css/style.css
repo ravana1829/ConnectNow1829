@@ -925,3 +925,11 @@ html.ads-on .cm-main>.ad-wrap{flex:1;min-height:0}
 .tiles .tile i{margin-top:6px}
 @media(min-width:900px){.ad-hero{height:220px}}
 @media(max-width:560px){.tiles .tile{padding:12px 10px}.tiles .tile>span{width:26px;height:26px;font-size:.95rem;margin-right:8px}.tiles .tile b{font-size:.86rem;line-height:26px}}
+/* Laptop: ads fill the free space around them */
+@media(min-width:900px){
+  .top>.ad-top{max-width:none;margin:0 16px}
+  .desktop-nav .ad-side{flex:1 1 auto;aspect-ratio:auto;max-height:none;min-height:200px;margin-top:16px}
+  .rc .ad-vert{flex-basis:300px;width:300px}
+  .lv-ad{width:260px;height:300px}
+  .gp-head .ad-strip{max-width:none}
+}

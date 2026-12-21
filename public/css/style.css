@@ -913,3 +913,7 @@ html.ads-on .cm-main>.ad-wrap{flex:1;min-height:0}
   html.ads-on .ad.ad-mob{display:none}
   .cm-main>.ad-wrap{flex:1;min-height:0}
 }
+/* Home: the animation is a soft background behind the page (the ad banner took the animation box's place) */
+.home{position:relative}
+.home>*:not(.home-bg){position:relative;z-index:1}
+.home-art.home-bg{position:absolute;z-index:0;left:0;right:0;top:0;height:min(100%,640px);margin:0;border:0;border-radius:0;background:none;box-shadow:none;opacity:.28;pointer-events:none}

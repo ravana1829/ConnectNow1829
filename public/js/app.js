@@ -458,8 +458,9 @@ const CN = (() => {
     await refresh(); const u = S.user, c = S.cfg;
     const notes = await api('/notifications').catch(() => []); const seen = parseInt(localStorage.getItem('cn_seen') || '0');
     const fresh = notes.find((n) => n.id > seen); if (fresh) localStorage.setItem('cn_seen', fresh.id);
-    v.innerHTML = `${fresh ? `<div class="notice">✦ <b>${esc(fresh.title)}</b> — ${esc(fresh.body)}</div>` : ''}
-      <section class="home-art" aria-hidden="true">
+    // The animation runs softly in the page background; the big ad banner is at the top where the animation box was.
+    v.innerHTML = `<div class="home">${fresh ? `<div class="notice">✦ <b>${esc(fresh.title)}</b> — ${esc(fresh.body)}</div>` : ''}
+      <section class="home-art home-bg" aria-hidden="true">
         <i class="ha-glow"></i><i class="ha-ring r1"></i><i class="ha-ring r2"></i>
         <span class="ha-orbit o1"><b>💬</b></span><span class="ha-orbit o2"><b>🎥</b></span><span class="ha-orbit o3"><b>❤️</b></span><span class="ha-orbit o4"><b>✨</b></span>
         <img class="ha-logo" src="/img/logo.svg" alt="" width="150" height="150">
@@ -469,7 +470,7 @@ const CN = (() => {
       </section>
       ${CNAds.slot('home', 'hero')}
       <div class="tiles"><button class="tile feature-chat" data-go="text"><span>◌</span><b>${t('random_chat')}</b><small>A simple hello, one on one</small><i>Start a conversation ↗</i></button><button class="tile feature-video" data-go="video"><span>▣</span><b>${t('random_video')}</b><small>Meet face to face</small><i>Step into video ↗</i></button><button class="tile feature-party" data-go="group"><span>◎</span><b>${t('community_chat')}</b><small>Free · up to ${c.groupMax} people</small><i>Join the room ↗</i></button><button class="tile feature-live" data-go="lives"><span>◉</span><b>${t('public_live')}</b><small>Live conversations, shared</small><i>Explore live ↗</i></button></div>
-      <section class="live-sec"><div class="live-head"><h2><span class="live-dot"></span> Live now</h2><p class="muted small">Tap anyone to join their live</p></div><div id="home-lives" class="live-grid"></div></section>`;
+      <section class="live-sec"><div class="live-head"><h2><span class="live-dot"></span> Live now</h2><p class="muted small">Tap anyone to join their live</p></div><div id="home-lives" class="live-grid"></div></section></div>`;
     // Live cards: refresh when someone starts/ends a live, and every 15 s for fresh camera snapshots.
     const box = $('#home-lives');
     const flag = (cc) => (cc && cc !== 'OT' ? String.fromCodePoint(...[...cc].map((ch) => 0x1F1E6 + ch.charCodeAt(0) - 65)) : '🌐');

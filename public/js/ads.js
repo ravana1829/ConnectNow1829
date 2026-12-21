@@ -2,8 +2,8 @@
 // Every place where an ad may show is an empty box made by CNAds.slot(name, size). The box has its own space on the
 // page, so it never covers chat messages, faces / video or buttons.
 //
-// Until an ad network is connected the boxes stay hidden, so the site looks exactly the same as before.
-// To SEE every ad place (grey "AD" boxes), open the app once with  ?adtest=1  (and  ?adtest=0  to hide them again).
+// Every place shows as a green "AD" box (like the plan) until an ad is put inside it; then the green box goes away.
+// ?adtest=1 also writes each place's name in its box (?adtest=0 to stop).
 //
 // Connecting an ad network later = one call, in one place:
 //   CNAds.connect((box, { name, size }) => { /* put the network's ad code inside box */ });
@@ -23,7 +23,7 @@
     document.querySelectorAll('.ad:not([data-ready])').forEach((el) => {
       if (!shown(el)) return;
       el.dataset.ready = '1';
-      try { fill(el, { name: el.dataset.ad, size: el.dataset.size }); } catch (e) { el.dataset.ready = 'error'; }
+      try { fill(el, { name: el.dataset.ad, size: el.dataset.size }); el.classList.add('ad-filled'); } catch (e) { el.dataset.ready = 'error'; }
     });
   };
   const later = () => { if (!queued) { queued = true; requestAnimationFrame(run); } };
@@ -38,5 +38,6 @@
       addEventListener('resize', later); later();
     },
   };
-  if (testing) document.documentElement.classList.add('ads-on', 'ads-test');
+  document.documentElement.classList.add('ads-on');
+  if (testing) document.documentElement.classList.add('ads-test');
 })();

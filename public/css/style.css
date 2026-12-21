@@ -917,3 +917,11 @@ html.ads-on .cm-main>.ad-wrap{flex:1;min-height:0}
 .home{position:relative}
 .home>*:not(.home-bg){position:relative;z-index:1}
 .home-art.home-bg{position:absolute;z-index:0;left:0;right:0;top:0;height:min(100%,640px);margin:0;border:0;border-radius:0;background:none;box-shadow:none;opacity:.28;pointer-events:none}
+/* Home cards: shorter (laptop + phone) */
+.tiles .tile{min-height:0;padding:12px 14px}
+.tiles .tile>span{float:left;width:30px;height:30px;border-radius:10px;font-size:1.05rem;margin:0 10px 0 0}
+.tiles .tile b{line-height:30px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tiles .tile small{clear:left;margin-top:6px}
+.tiles .tile i{margin-top:6px}
+@media(min-width:900px){.ad-hero{height:220px}}
+@media(max-width:560px){.tiles .tile{padding:12px 10px}.tiles .tile>span{width:26px;height:26px;font-size:.95rem;margin-right:8px}.tiles .tile b{font-size:.86rem;line-height:26px}}

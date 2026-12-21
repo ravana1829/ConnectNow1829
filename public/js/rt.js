@@ -258,8 +258,8 @@
       if (isVideo) { media = await camGate(v, 'motion', 'video'); if (!media) return; if (location.hash !== '#/video') { stopStream(media); return; } }
       v.innerHTML = `<div class="rc ${isVideo ? 'rc-video' : 'rc-text'}">
         ${isVideo
-          ? '<div class="vids rc-vids"><video id="rv" autoplay playsinline></video><video id="lv" class="me" autoplay playsinline muted></video><div class="ov" id="vov" hidden></div><div class="rc-overlay" id="vst"></div><div class="vc-chat" id="vchat" hidden><div class="vc-msgs" id="vmsgs" aria-live="polite"></div><form class="vc-form" id="vf"><input id="vi" maxlength="300" placeholder="Say something…" autocomplete="off"><button class="vc-send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 20.4l17.45-7.48a1 1 0 000-1.84L3.4 3.6a.99.99 0 00-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"/></svg></button></form></div></div>'
-          : '<div class="chatbox wa"><div class="wa-head" id="chead" hidden></div><div class="msgs" id="msgs" aria-live="polite"></div></div><form class="row mt rc-form wa-form" id="mf"><input id="mi" maxlength="500" placeholder="Press Start to chat" autocomplete="off" disabled><button class="wa-send" id="send" aria-label="Send" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 20.4l17.45-7.48a1 1 0 000-1.84L3.4 3.6a.99.99 0 00-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"/></svg></button></form>'}
+          ? `<div class="ad-wrap">${CNAds.slot('video', 'vert')}<div class="vids rc-vids"><video id="rv" autoplay playsinline></video><video id="lv" class="me" autoplay playsinline muted></video><div class="ov" id="vov" hidden></div><div class="rc-overlay" id="vst"></div><div class="vc-chat" id="vchat" hidden><div class="vc-msgs" id="vmsgs" aria-live="polite"></div><form class="vc-form" id="vf"><input id="vi" maxlength="300" placeholder="Say something…" autocomplete="off"><button class="vc-send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 20.4l17.45-7.48a1 1 0 000-1.84L3.4 3.6a.99.99 0 00-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"/></svg></button></form></div></div></div>`
+          : `<div class="ad-wrap"><div class="chatbox wa"><div class="wa-head" id="chead" hidden></div><div class="msgs" id="msgs" aria-live="polite"></div></div>${CNAds.slot('chat', 'vert')}</div><form class="row mt rc-form wa-form" id="mf"><input id="mi" maxlength="500" placeholder="Press Start to chat" autocomplete="off" disabled><button class="wa-send" id="send" aria-label="Send" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 20.4l17.45-7.48a1 1 0 000-1.84L3.4 3.6a.99.99 0 00-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"/></svg></button></form>`}
         <div class="ctrl rc-ctrl" id="ctrl"></div></div>`;
       const ctrl = $('#ctrl'); if (media) $('#lv').srcObject = media;
       const msgs = $('#msgs'), mi = $('#mi'), send = $('#send'), chead = $('#chead');
@@ -391,15 +391,16 @@
         <div class="gp-list" id="glist"><p class="cm-empty">Loading groups…</p></div>
       </div>
       <div class="cm-main">
-        <div class="cm-bar">${groupsBtn('gp-mob')}<button class="cm-toggle" id="ptog" aria-expanded="false" aria-controls="panel" aria-label="People in the community" title="People"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="3.5"/><path d="M1.5 20a6.5 6.5 0 0113 0"/><path d="M16.5 7h6M16.5 11.5h6M17.5 16h5"/></svg></button></div>
+        <div class="cm-bar">${groupsBtn('gp-mob')}${CNAds.slot('group-bar', 'strip', 'ad-mob')}<button class="cm-toggle" id="ptog" aria-expanded="false" aria-controls="panel" aria-label="People in the community" title="People"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="3.5"/><path d="M1.5 20a6.5 6.5 0 0113 0"/><path d="M16.5 7h6M16.5 11.5h6M17.5 16h5"/></svg></button></div>
         <div class="cm-stage" id="stage" hidden>
           <div class="cm-tile" id="wtile" hidden><video id="wv" autoplay playsinline></video><div class="cm-off" id="woff" hidden>📷 Camera off</div><div class="cm-tag" id="wtag"></div><button class="cm-x" id="wx" aria-label="Stop watching">✕</button></div>
           <div class="cm-tile cm-mine" id="mtile" hidden><video id="mv" autoplay playsinline muted></video><div class="cm-off" id="moff" hidden>📷 Camera off</div><div class="cm-tag">🔴 You · <span id="mviews">👁 0</span></div><button class="cm-x cm-end" id="mx">End live</button></div>
         </div>
-        <div class="chatbox wa cm-chat"><div class="wa-head gp-head" id="ghead"></div><div class="msgs" id="msgs" aria-live="polite"></div></div>
+        <div class="ad-wrap"><div class="chatbox wa cm-chat"><div class="wa-head gp-head" id="ghead"></div><div class="msgs" id="msgs" aria-live="polite"></div></div>${CNAds.slot('group-chat', 'vert')}</div>
         <form class="row wa-form cm-form" id="mf"><input id="mi" maxlength="400" placeholder="Message ${esc(cur.name)}..." autocomplete="off"><button class="wa-send" aria-label="Send">${SEND_SVG}</button></form>
       </div>
       <aside class="cm-panel" id="panel" aria-label="People in the community">
+        ${CNAds.slot('group-people', 'strip', 'ad-desk')}
         <div class="cm-count"><i class="wa-online"></i><b id="cnt">${count}</b> online now</div>
         <div class="cm-tabs" role="tablist"><button role="tab" data-tab="people" class="on" aria-selected="true">People</button><button role="tab" data-tab="friends" aria-selected="false">Friends</button></div>
         <div class="cm-search"><input type="search" id="q" placeholder="Search username" autocomplete="off" aria-label="Search username"><div class="cm-fwrap"><button type="button" class="cm-filter" id="gf" aria-label="Filter by gender" aria-expanded="false">${FILTER_SVG}</button>
@@ -485,7 +486,7 @@
     // ----- current group header -----
     function drawHead() {
       $('#ghead').innerHTML = `<span class="wa-av">${esc(cur.avatar)}</span><span class="wa-who"><b>${esc(cur.name)}${cur.private ? ' 🔒' : ''}</b><small>${cur.main ? 'Everyone starts here' : cur.description ? esc(cur.description) : cur.private ? 'Private group' : 'Public group'}${cur.mine ? ' · you own it' : ''}</small></span>
-        <span class="gp-hbtns">${cur.slug ? `<button type="button" class="gp-hbtn" data-copy="${esc(cur.slug)}" aria-label="Copy invite link" title="Copy invite link">🔗</button>` : ''}${cur.mine && !cur.main ? '<button type="button" class="gp-set" data-editcur aria-label="Group settings" title="Group settings">⚙ Settings</button>' : ''}</span>`;
+        ${CNAds.slot('group-head', 'strip')}<span class="gp-hbtns">${cur.slug ? `<button type="button" class="gp-hbtn" data-copy="${esc(cur.slug)}" aria-label="Copy invite link" title="Copy invite link">🔗</button>` : ''}${cur.mine && !cur.main ? '<button type="button" class="gp-set" data-editcur aria-label="Group settings" title="Group settings">⚙ Settings</button>' : ''}</span>`;
       const chat = $('.cm-chat'); chat.className = chat.className.replace(/\s?gth-\S+/g, '') + (cur.theme && cur.theme !== 'default' ? ' gth-' + cur.theme : '');
       $('#mi').placeholder = `Message ${cur.name}...`;
     }
@@ -751,6 +752,7 @@
     v.innerHTML = `<div class="vids lv-stage"><video id="lv" autoplay playsinline muted></video>
       <div class="lv-top"><span class="lv-badge" id="lvst"></span><span class="lv-count" id="vc">👁 0</span></div>
       <div class="lv-paused" id="lvp" hidden>⏸ Live paused<small>Press Start to continue</small></div>
+      ${CNAds.slot('live', 'square', 'lv-ad')}
       <div class="vc-chat lv-chat"><div class="vc-msgs" id="msgs" aria-live="polite"></div><div id="mfwrap" hidden>${chatForm('Reply to your viewers…')}</div></div>
       <div class="lv-ctrl"><button class="lv-btn start" id="bstart">▶ Start</button><button class="lv-btn stop" id="bstop">⏸ Stop</button><button class="lv-btn end" id="bend">⏹ End Live</button></div></div>`;
     $('#lv').srcObject = stream; const line = liveUi($('#msgs'), $('#vc'));
@@ -766,6 +768,7 @@
       $('#bstart').disabled = state === 'live'; $('#bstop').disabled = state !== 'live'; $('#bend').disabled = state === 'preview';
       $('#bstart').textContent = state === 'paused' ? '▶ Continue' : '▶ Start';
       $('#lvp').hidden = state !== 'paused'; $('#mfwrap').hidden = state === 'preview';
+      $('.lv-ad').classList.toggle('ad-off', state !== 'preview'); // the ad sits on the video: only before you go live, never while viewers watch
       if (state === 'preview') $('#vc').textContent = '👁 0';
     };
     const tracks = (on) => stream.getTracks().forEach((t) => { t.enabled = on; });

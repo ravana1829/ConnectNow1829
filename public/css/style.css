@@ -872,3 +872,41 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 .cam-card .mx-lock-ic{display:inline-flex;align-items:center;justify-content:center;width:auto;height:58px;padding:0 18px;margin:0 auto 12px}
 /* your own camera in Random Video: like a mirror (move left, it moves left), the same as WhatsApp and our lives */
 .rc-vids video.me{transform:scaleX(-1)}
+
+/* ---------- Ad places (see public/js/ads.js) ----------
+   Hidden until an ad network is connected (html.ads-on). Each place has its own space next to the content,
+   so ads never cover chat messages, faces / video or buttons. ?adtest=1 shows them as grey "AD" boxes. */
+.ad{display:none;position:relative;box-sizing:border-box;overflow:hidden;align-items:center;justify-content:center;border-radius:12px;min-width:0}
+html.ads-on .ad{display:flex}
+html.ads-on .ad.ad-off{display:none}
+html.ads-test .ad{background:repeating-linear-gradient(135deg,#1a2638 0 10px,#16202f 10px 20px);border:1px dashed #5b6b82;color:#8ea0b8;font-size:.7rem;font-weight:700;letter-spacing:.06em;text-align:center;padding:2px}
+html.ads-test .ad::before{content:"AD · " attr(data-ad)}
+.ad-wrap{display:flex;gap:10px;align-items:stretch;min-width:0}
+.ad-wrap>.chatbox,.ad-wrap>.vids{flex:1;min-width:0}
+/* top bar banner: between the logo and the Free / 💎 pills */
+.ad-top{flex:1 1 auto;height:36px;max-width:728px;margin:0 8px}
+/* bottom of the left menu (laptop) */
+.ad-side{flex:0 0 auto;width:100%;aspect-ratio:1;max-height:250px;margin-top:auto}
+/* big Home banner, above the 4 cards */
+.ad-hero{width:100%;height:100px;margin:0 0 16px}
+/* tall ad next to a chat / video (its own column) */
+.ad-vert{flex:0 0 90px;width:90px}
+/* small banners: Community groups bar (phone), group header, people panel (laptop) */
+.ad-strip{height:40px;flex:0 0 auto}
+.cm-bar>.ad-strip{flex:1 1 auto;margin:0 8px}
+.gp-head .ad-strip{flex:1 1 0;max-width:468px;height:36px;margin:0 6px}
+html.ads-test .ad{line-height:1.1;word-break:break-word}
+@media(max-width:899px){html.ads-test .ad{font-size:.55rem}}
+/* Live: small square on the right of your preview, shown only before you go live */
+.lv-ad{position:absolute;z-index:4;right:12px;top:56px;width:96px;height:96px}
+.ad-desk{display:none!important}
+html.ads-on .cm-main>.ad-wrap{flex:1;min-height:0}
+@media(min-width:900px){
+  .ad-top{height:60px}
+  .ad-hero{height:150px;margin-bottom:22px}
+  .ad-vert{flex-basis:160px;width:160px}
+  .lv-ad{width:150px;height:150px;top:64px}
+  html.ads-on .ad.ad-desk{display:flex!important}
+  html.ads-on .ad.ad-mob{display:none}
+  .cm-main>.ad-wrap{flex:1;min-height:0}
+}

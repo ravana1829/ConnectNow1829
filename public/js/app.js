@@ -467,6 +467,7 @@ const CN = (() => {
         <span class="ha-person p2"><span class="ha-av">😊</span><span class="ha-say">Hello!</span></span>
         <i class="ha-spark s1"></i><i class="ha-spark s2"></i><i class="ha-spark s3"></i><i class="ha-spark s4"></i><i class="ha-spark s5"></i>
       </section>
+      ${CNAds.slot('home', 'hero')}
       <div class="tiles"><button class="tile feature-chat" data-go="text"><span>◌</span><b>${t('random_chat')}</b><small>A simple hello, one on one</small><i>Start a conversation ↗</i></button><button class="tile feature-video" data-go="video"><span>▣</span><b>${t('random_video')}</b><small>Meet face to face</small><i>Step into video ↗</i></button><button class="tile feature-party" data-go="group"><span>◎</span><b>${t('community_chat')}</b><small>Free · up to ${c.groupMax} people</small><i>Join the room ↗</i></button><button class="tile feature-live" data-go="lives"><span>◉</span><b>${t('public_live')}</b><small>Live conversations, shared</small><i>Explore live ↗</i></button></div>
       <section class="live-sec"><div class="live-head"><h2><span class="live-dot"></span> Live now</h2><p class="muted small">Tap anyone to join their live</p></div><div id="home-lives" class="live-grid"></div></section>`;
     // Live cards: refresh when someone starts/ends a live, and every 15 s for fresh camera snapshots.

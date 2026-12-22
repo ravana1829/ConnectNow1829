@@ -119,16 +119,20 @@ const guest = async (name) => (await api('/auth/guest', { method: 'POST', body: 
   await api('/admin/settings', { method: 'PUT', token: adminTok, body: { group_max: 50 } });
 
   // ---- public live ----
-  const ls = await emit(sA, 'live:start', { title: 'My first live' }); ok('Start live', ls.ok);
+  // Going live is only for Gmail accounts (watching, comments and gifts are for everyone).
+  ok('Guest cannot go live (Gmail only)', (await emit(sA, 'live:start', { title: 'No' })).needGmail === true);
+  const H = (await api('/auth/register', { method: 'POST', body: { displayName: 'Host ' + rnd().slice(0, 2), age: 23, adult: true, email: `host${rnd()}@gmail.com`, password: 'Pass1234' } })).data;
+  const sH = await sock(H.token);
+  const ls = await emit(sH, 'live:start', { title: 'My first live' }); ok('Gmail account can start a live', ls.ok);
   ok('Live listed', (await api('/lives', { token: B.token })).data.some((l) => l.id === ls.liveId));
-  const viewerEv = wait(sA, 'live:viewer'); const jl = await emit(sB, 'live:join', { liveId: ls.liveId }); ok('Viewer joined', jl.ok && (await viewerEv).viewerId === B.user.id);
+  const viewerEv = wait(sH, 'live:viewer'); const jl = await emit(sB, 'live:join', { liveId: ls.liveId }); ok('Viewer joined', jl.ok && (await viewerEv).viewerId === B.user.id);
   await api(`/admin/users/${B.user.id}/wallet`, { method: 'POST', token: adminTok, body: { bonus: 60, reason: 'Gift testing' } });
-  const gifted = wait(sA, 'live:gift'); const g = await emit(sB, 'live:gift', { gift: 'heart' });
+  const gifted = wait(sH, 'live:gift'); const g = await emit(sB, 'live:gift', { gift: 'heart' });
   ok('Gift costs diamonds and goes to host as Points', g.ok && (await gifted).price === 50);
   ok('Not enough diamonds for expensive gift', /Not enough/.test((await emit(sB, 'live:gift', { gift: 'crown' })).error || ''));
   const ended = wait(sB, 'live:ended'); await api(`/admin/lives/${ls.liveId}/stop`, { method: 'POST', token: adminTok });
   ok('Admin can stop a live', (await ended).liveId === ls.liveId);
-  ok('Streamer ranking shows host', (await api('/ranking?type=streamers', { token: A.token })).data.rows.some((r) => r.id === A.user.id));
+  ok('Streamer ranking shows host', (await api('/ranking?type=streamers', { token: A.token })).data.rows.some((r) => r.id === H.user.id));
 
   // ---- community posts, admin, ban ----
   const post = await api('/posts', { method: 'POST', token: A.token, body: { text: 'Hello <b>world</b>' } });
@@ -143,6 +147,6 @@ const guest = async (name) => (await api('/auth/guest', { method: 'POST', body: 
   ok('Post deletion cleanup is applied', ePost.status === 201);
   ok('Delete account works (guest)', (await api('/me', { method: 'DELETE', token: E.token, body: {} })).status === 200 && (await api('/me', { token: E.token })).status === 401);
   ok('Deleted account post is hidden', !(await api('/posts', { token: A.token })).data.some((p) => p.id === ePost.data.id));
-  [sA, sB, sC, sD, sE, sF].forEach((s) => s.close());
+  [sA, sB, sC, sD, sE, sF, sH].forEach((s) => s.close());
   console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })().catch((e) => { console.error('Test crashed:', e); process.exit(1); });

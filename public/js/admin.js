@@ -2,6 +2,8 @@
 (() => {
   const SERVER = window.CN_SERVER || '';
   const $ = (s, el = document) => el.querySelector(s);
+  // Bans last 12 hours and then open by themselves: how long is left.
+  const left = (until) => { if (!until) return ''; const m = Math.ceil((new Date(String(until).replace(' ', 'T') + 'Z') - Date.now()) / 60000); return m <= 0 ? 'opening now' : 'opens in ' + (m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + 'm'); };
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   let token = sessionStorage.getItem('cn_admin');
   async function api(path, method = 'GET', body) {
@@ -26,12 +28,12 @@
       const load = async (q = '') => {
         const rows = await api('/users?q=' + encodeURIComponent(q));
         $('#ul').innerHTML = table([['User', (u) => `<b>${esc(u.display_name)}</b> #${esc(u.tag)}<br><span class="muted small">ID ${u.id} · ${esc(u.email || 'guest')} · age ${u.age}</span>`], ['💎', (u) => `${u.diamonds_paid} + ${u.diamonds_bonus}b<br><span class="muted small">${u.points} pts</span>`],
-          ['Status', (u) => (u.banned ? `<span class="err">Banned</span><br><span class="small">${esc(u.ban_reason)}</span>` : u.role === 'admin' ? 'Admin' : 'OK')],
+          ['Status', (u) => (u.banned ? `<span class="err">Banned</span> <span class="small">· ${left(u.ban_until)}</span><br><span class="small">${esc(u.ban_reason)}</span>` : u.role === 'admin' ? 'Admin' : 'OK')],
           ['', (u) => u.role === 'admin' ? '' : `<button class="btn sm sec" data-w="${u.id}">💎 Adjust</button> ${u.banned ? `<button class="btn sm ok" data-ub="${u.id}">Unban</button>` : `<button class="btn sm danger" data-b="${u.id}">Ban</button>`}`]], rows);
       };
       $('#sf').onsubmit = (e) => { e.preventDefault(); run(() => load($('#q').value)); }; await load();
       $('#ul').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; run(async () => {
-        if (b.dataset.b) { const reason = prompt('Reason for ban (required):'); if (!reason) return; await api(`/users/${b.dataset.b}/ban`, 'POST', { ban: true, reason }); }
+        if (b.dataset.b) { const reason = prompt('Ban for 12 hours. The account opens again by itself.\nReason (required):'); if (!reason) return; await api(`/users/${b.dataset.b}/ban`, 'POST', { ban: true, reason }); }
         if (b.dataset.ub) await api(`/users/${b.dataset.ub}/ban`, 'POST', { ban: false });
         if (b.dataset.w) { const n = parseInt(prompt('Bonus Diamonds to add (use a minus number to remove):')); if (!n) return; const reason = prompt('Verified reason (required):'); if (!reason) return; await api(`/users/${b.dataset.w}/wallet`, 'POST', { bonus: n, reason }); }
         await load($('#q').value);
@@ -53,7 +55,7 @@
       const rows = await api('/reports');
       body.innerHTML = '<h3>Chat / video / post reports</h3>' + table([['#', (r) => r.id], ['Report', (r) => `<b>${esc(r.target_name)}</b> (ID ${r.target_id}) reported by ${esc(r.reporter_name)}<br>${esc(r.source)}: ${esc(r.reason)}`],
         ['Evidence', (r) => (r.evidence ? `<details><summary>View</summary><pre style="white-space:pre-wrap;max-width:320px">${esc(r.evidence)}</pre></details>` : '-')],
-        ['Status', (r) => (r.status === 'open' ? `<button class="btn sm sec" data-a="dismiss" data-id="${r.id}">Dismiss</button> <button class="btn sm sec" data-a="warn" data-id="${r.id}">Warn</button> <button class="btn sm danger" data-a="ban" data-id="${r.id}">Ban user</button>` : `${esc(r.status)}: ${esc(r.action)}`)]], rows, 'No reports.');
+        ['Status', (r) => (r.status === 'open' ? `<button class="btn sm sec" data-a="dismiss" data-id="${r.id}">Dismiss</button> <button class="btn sm sec" data-a="warn" data-id="${r.id}">Warn</button> <button class="btn sm danger" data-a="ban" data-id="${r.id}">Ban 12h</button>` : `${esc(r.status)}: ${esc(r.action)}`)]], rows, 'No reports.');
       body.onclick = (e) => { const b = e.target.closest('[data-a]'); if (b) run(async () => { await api(`/reports/${b.dataset.id}/resolve`, 'POST', { action: b.dataset.a }); views.reports(); }, 'Report updated'); };
     },
     async payments() {

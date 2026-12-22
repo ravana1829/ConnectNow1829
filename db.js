@@ -128,7 +128,24 @@ CREATE TABLE IF NOT EXISTS group_bans(group_id INTEGER NOT NULL, user_id INTEGER
 // Group settings made by the owner: a short description and the chat background theme.
 { const gc = db.prepare('PRAGMA table_info(groups)').all().map((c) => c.name);
   if (!gc.includes('description')) db.exec("ALTER TABLE groups ADD COLUMN description TEXT NOT NULL DEFAULT ''");
-  if (!gc.includes('theme')) db.exec("ALTER TABLE groups ADD COLUMN theme TEXT NOT NULL DEFAULT 'default'"); }
+  if (!gc.includes('theme')) db.exec("ALTER TABLE groups ADD COLUMN theme TEXT NOT NULL DEFAULT 'default'");
+  // The Super Admin can ban a whole group: nobody can enter it until it is unbanned.
+  if (!gc.includes('banned')) db.exec('ALTER TABLE groups ADD COLUMN banned INTEGER NOT NULL DEFAULT 0');
+  if (!gc.includes('ban_reason')) db.exec('ALTER TABLE groups ADD COLUMN ban_reason TEXT'); }
+// Every ban lasts 12 hours, then opens again by itself (lib/bans.js): user accounts, whole groups, one person in a group.
+// ban_until / until = when it opens (UTC, SQLite format). Bans from before this rule get 12 hours from now.
+{ const add = (table, col) => { if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} TEXT`); };
+  add('users', 'ban_until'); add('groups', 'ban_until'); add('group_bans', 'until');
+  db.exec(`UPDATE users SET ban_until=datetime('now','+12 hours') WHERE banned=1 AND ban_until IS NULL;
+    UPDATE groups SET ban_until=datetime('now','+12 hours') WHERE banned=1 AND ban_until IS NULL;
+    UPDATE group_bans SET until=datetime('now','+12 hours') WHERE until IS NULL;`); }
+// Public Live history (one row per live, filled in when it ends) for the Super Admin.
+db.exec(`CREATE TABLE IF NOT EXISTS live_sessions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, host_id INTEGER NOT NULL, title TEXT NOT NULL,
+  started_at TEXT NOT NULL DEFAULT (datetime('now')), ended_at TEXT, seconds INTEGER NOT NULL DEFAULT 0,
+  peak_viewers INTEGER NOT NULL DEFAULT 0, total_viewers INTEGER NOT NULL DEFAULT 0, gifts INTEGER NOT NULL DEFAULT 0,
+  comments INTEGER NOT NULL DEFAULT 0, end_reason TEXT);
+CREATE INDEX IF NOT EXISTS idx_live_sessions_host ON live_sessions(host_id, id);`);
 if (!db.prepare('PRAGMA table_info(group_messages)').all().some((c) => c.name === 'group_id')) db.exec('ALTER TABLE group_messages ADD COLUMN group_id INTEGER');
 db.exec('CREATE INDEX IF NOT EXISTS idx_group_messages_group ON group_messages(group_id, id)');
 if (!db.prepare('PRAGMA table_info(group_messages)').all().some((c) => c.name === 'media')) db.exec('ALTER TABLE group_messages ADD COLUMN media TEXT'); // JSON {url, kind}

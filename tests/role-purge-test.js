@@ -40,6 +40,7 @@ function fixtureDb() {
     CREATE TABLE media(id INTEGER PRIMARY KEY);
     CREATE TABLE passkeys(id INTEGER PRIMARY KEY);
     CREATE TABLE device_keys(id INTEGER PRIMARY KEY);
+    CREATE TABLE live_sessions(id INTEGER PRIMARY KEY);
   `);
   db.transaction = (fn) => (...args) => {
     db.exec('BEGIN');
@@ -51,7 +52,8 @@ function fixtureDb() {
 
 function run() {
   assert.equal(runGate(adminOnly, 'admin').status, 200);
-  assert.equal(runGate(adminOnly, 'superadmin').status, 403);
+  assert.equal(runGate(adminOnly, 'superadmin').status, 200); // the Super Admin has full control, admin tools included
+  assert.equal(runGate(adminOnly, 'user').status, 403);
   assert.equal(runGate(superadminOnly, 'admin').status, 403);
   assert.equal(runGate(superadminOnly, 'user').status, 403);
   assert.equal(runGate(superadminOnly, 'superadmin').status, 200);

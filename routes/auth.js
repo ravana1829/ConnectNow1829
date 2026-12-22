@@ -7,6 +7,7 @@ const jwt = require('jsonwebtoken');
 const { sign, auth } = require('../middleware');
 const { httpErr, clean, selfUser, getUser, newCode, getSettings, googleClientId } = require('../lib');
 const { recordLogin } = require('../lib/devices');
+const { stillBanned, suspendedMessage } = require('../lib/bans');
 
 const limiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 60, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many attempts. Try again in 15 minutes.' } });
 const isEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e) && e.length <= 120;
@@ -117,7 +118,7 @@ function resume(req, res) {
     if (u) { k = userByKey(u.id, req.body.key); if (k) k.restored = true; }
   }
   if (!k) throw httpErr(401, 'This account can no longer be opened from this device. Please log in again.');
-  if (k.u.banned) throw httpErr(403, 'Your account is suspended. ' + (k.u.ban_reason || ''));
+  if (stillBanned(k.u)) throw httpErr(403, suspendedMessage(k.u));
   db.prepare("UPDATE device_keys SET last_used=datetime('now') WHERE id=?").run(k.keyId);
   db.prepare("UPDATE users SET last_seen=datetime('now') WHERE id=?").run(k.u.id);
   recordLogin(req, k.u, k.u.is_guest ? 'guest' : 'device');
@@ -151,7 +152,7 @@ router.post('/login', limiter, (req, res) => {
   if (!u || !u.password_hash || !bcrypt.compareSync(String(req.body.password || ''), u.password_hash)) {
     throw httpErr(401, u && u.google_sub && !u.password_hash ? 'This account uses Gmail login. Please use the Gmail button.' : 'Incorrect email or password');
   }
-  if (u.banned) throw httpErr(403, 'Your account is suspended. ' + (u.ban_reason || ''));
+  if (stillBanned(u)) throw httpErr(403, suspendedMessage(u));
   db.prepare("UPDATE users SET last_seen=datetime('now') WHERE id=?").run(u.id);
   recordLogin(req, u, 'login'); reply(res, u);
 });
@@ -181,7 +182,7 @@ router.post('/google', limiter, async (req, res) => {
     if (u) db.prepare('UPDATE users SET google_sub=? WHERE id=?').run(g.sub, u.id);
   }
   if (u) {
-    if (u.banned) throw httpErr(403, 'Your account is suspended. ' + (u.ban_reason || ''));
+    if (stillBanned(u)) throw httpErr(403, suspendedMessage(u));
     db.prepare("UPDATE users SET last_seen=datetime('now') WHERE id=?").run(u.id);
     recordLogin(req, u, 'google'); return reply(res, getUser(u.id));
   }
@@ -281,7 +282,7 @@ router.post('/passkey/login', pkLimiter, async (req, res) => {
   if (!v.verified) throw httpErr(401, 'Device lock check failed. Please try again.');
   const u = getUser(row.user_id);
   if (!u || u.deleted) throw httpErr(401, 'This account no longer exists.');
-  if (u.banned) throw httpErr(403, 'Your account is suspended. ' + (u.ban_reason || ''));
+  if (stillBanned(u)) throw httpErr(403, suspendedMessage(u));
   db.prepare("UPDATE passkeys SET counter=?, last_used=datetime('now') WHERE id=?").run(v.authenticationInfo.newCounter, row.id);
   db.prepare("UPDATE users SET last_seen=datetime('now') WHERE id=?").run(u.id);
   if (u.is_guest) db.prepare("UPDATE users SET guest_key_at=datetime('now') WHERE id=?").run(u.id);

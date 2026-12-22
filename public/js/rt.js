@@ -470,7 +470,7 @@
     $('#list').onclick = (e) => {
       const w = e.target.closest('[data-w]'); if (w) return busy(w, () => watch(+w.dataset.w));
       const k = e.target.closest('[data-kick]');
-      if (k) { const m = members.find((x) => x.id === +k.dataset.kick); if (m && confirm(`Remove ${m.displayName} from ${cur.name}? They can come back with the link. (To keep them out for good: ⚙ Settings → Ban)`)) busy(k, async () => { const x = await emit('group:kick', { userId: m.id }); x.error ? toast(x.error, 'error') : toast('Removed', 'success'); }); return; }
+      if (k) { const m = members.find((x) => x.id === +k.dataset.kick); if (m && confirm(`Remove ${m.displayName} from ${cur.name}? They can come back with the link. (To keep them out for 12 hours: ⚙ Settings → Ban)`)) busy(k, async () => { const x = await emit('group:kick', { userId: m.id }); x.error ? toast(x.error, 'error') : toast('Removed', 'success'); }); return; }
       if (e.target.closest('#mycam')) return busy($('#mycam'), toggleMyCam);
       if (e.target.closest('[data-findall]')) { if (mine && !confirm('Leaving ends your live. Continue?')) return; return go('friends', { q }); }
       const u = e.target.closest('[data-u]'); if (u) openProfile(+u.dataset.u);
@@ -550,7 +550,7 @@
       };
       const loadBans = async () => {
         try { const x = await api(`/groups/${gid}/bans`);
-          q1('#gsban').innerHTML = x.bans.length ? x.bans.map((u) => `<div class="gs-u"><span>${esc(u.avatar)} <b>${esc(u.displayName)}</b> <small>#${esc(u.tag)}</small></span><button type="button" class="btn sec sm" data-unban="${u.id}">Unban</button></div>`).join('') : '<p class="cm-empty">No one is banned.</p>';
+          q1('#gsban').innerHTML = x.bans.length ? x.bans.map((u) => `<div class="gs-u"><span>${esc(u.avatar)} <b>${esc(u.displayName)}</b> <small>#${esc(u.tag)}</small>${u.until ? ` <small class="muted">· ${(() => { const m = Math.ceil((new Date(String(u.until).replace(' ', 'T') + 'Z') - Date.now()) / 60000); return m <= 0 ? 'opening now' : 'opens in ' + (m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + 'm'); })()}</small>` : ''}</span><button type="button" class="btn sec sm" data-unban="${u.id}">Unban</button></div>`).join('') : '<p class="cm-empty">No one is banned.</p>';
         } catch (e) { q1('#gsban').innerHTML = `<p class="cm-empty">${esc(e.message)}</p>`; }
       };
       drawMembers(); loadBans();
@@ -566,7 +566,7 @@
         const rm = e.target.closest('[data-rm],[data-ban]');
         if (rm) {
           const ban = !!rm.dataset.ban, m = who(+(rm.dataset.ban || rm.dataset.rm)); if (!m) return;
-          if (!confirm(ban ? `Ban ${m.displayName}? They can never join ${g.name} again (you can unban them later).` : `Remove ${m.displayName} from ${g.name}? They can come back with the link${g.private ? ' and password' : ''}.`)) return;
+          if (!confirm(ban ? `Ban ${m.displayName}? They cannot join ${g.name} for 12 hours (you can unban them sooner).` : `Remove ${m.displayName} from ${g.name}? They can come back with the link${g.private ? ' and password' : ''}.`)) return;
           return busy(rm, async () => { const x = await emit('group:kick', { userId: m.id, ban }); if (x.error) return toast(x.error, 'error'); toast(ban ? 'Banned' : 'Removed', 'success'); if (ban) loadBans(); });
         }
         const ub = e.target.closest('[data-unban]'); if (ub) return busy(ub, async () => { await api(`/groups/${gid}/bans/${ub.dataset.unban}`, { method: 'DELETE' }); toast('Unbanned. They can join again.', 'success'); loadBans(); });
@@ -652,6 +652,7 @@
     const stageUpdate = () => { $('#stage').hidden = !mine && !watching; $('#wtile').hidden = !watching; $('#mtile').hidden = !mine; if (mine) $('#mviews').textContent = '👁 ' + mine.peers.size; };
     async function toggleMyCam() {
       if (!mine) {
+        if (!S.user.gmail) return toast('Live is only for Gmail accounts. Sign in with Gmail to go live.', 'error');
         let stream; try { stream = await askCamera('detail'); } catch (e) { return camDenied(e, { home: false, retry: () => busy($('#mycam'), toggleMyCam) }); }
         const x = await emit('group:live-start'); if (x.error) { stopStream(stream); return toast(x.error, 'error'); }
         mine = { stream, cam: true, peers: new Map() }; $('#mv').srcObject = stream; $('#moff').hidden = true;
@@ -748,6 +749,14 @@
 
   screens['live-host'] = async (v) => {
     let stream, peers = new Map(), state = 'preview', liveId = null, thumbTimer = null; // state: preview | live | paused
+    // Only Gmail accounts can go live: others see why, and a way to sign in with Gmail (the camera is not opened).
+    if (!S.user.gmail) {
+      v.innerHTML = `<div class="card center lv-gmail"><div class="lv-gmail-ic">🔴</div><h2>Live is for Gmail accounts</h2>
+        <p class="muted">To keep lives safe, only people signed in with Gmail can go live. You can still watch lives, comment and send gifts.</p>
+        <button class="btn block" id="lvg">Sign in with Gmail</button><button class="btn sec block mt" data-go="home">Watch lives</button></div>`;
+      $('#lvg').onclick = () => { if (S.user.isGuest && !confirm('You are using a Guest account. You can open it again from the login page on this device.\n\nLog out and sign in with Gmail?')) return; CN.logout('Sign in with Gmail to go live.'); };
+      return;
+    }
     stream = await camGate(v, 'detail', 'lives'); if (!stream) return; if (!/^#\/(lives|live-host)/.test(location.hash)) { stopStream(stream); return; }
     v.innerHTML = `<div class="vids lv-stage"><video id="lv" autoplay playsinline muted></video>
       <div class="lv-top"><span class="lv-badge" id="lvst"></span><span class="lv-count" id="vc">👁 0</span></div>

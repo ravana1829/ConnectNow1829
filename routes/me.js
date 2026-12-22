@@ -5,6 +5,8 @@ const db = require('../db');
 const { auth } = require('../middleware');
 const { LANGUAGES, COUNTRIES, httpErr, clean, istDate, getUser, publicUser, selfUser, addWallet, addPoints, getSettings, fileReport, level, isBlockedEitherWay, googleClientId } = require('../lib');
 const { profileFields } = require('./auth');
+const { deleteGroup, deleteAccount } = require('../lib/accounts');
+const { stillBanned, leftText } = require('../lib/bans');
 
 // people online right now (for the Discover screen)
 router.get('/discover', auth, (req, res) => {
@@ -43,20 +45,7 @@ router.delete('/me', (req, res) => {
   const u = req.user;
   // Guests and Gmail-only accounts have no password; they are already authenticated by their login token.
   if (u.password_hash && !bcrypt.compareSync(String(req.body.password || ''), u.password_hash)) throw httpErr(400, 'Enter your password to delete the account');
-  for (const g of db.prepare('SELECT * FROM groups WHERE owner_id=?').all(u.id)) deleteGroup(req.app.get('rt'), g); // groups the user made go too
-  require('../lib/media').deleteUserMedia(u.id); // their chat photos / videos
-  db.transaction(() => {
-    db.prepare(`UPDATE users SET deleted=1, deleted_at=datetime('now'), email=NULL, password_hash=NULL, google_sub=NULL, guest_key_hash=NULL, guest_key_at=NULL, display_name='Deleted user',
-      avatar='👤', age=NULL, gender='hidden', ref_code=NULL, referred_by=NULL, ref_paid=0 WHERE id=?`).run(u.id);
-    db.prepare('UPDATE posts SET hidden=1 WHERE user_id=?').run(u.id);
-    db.prepare('DELETE FROM group_messages WHERE user_id=?').run(u.id);
-    db.prepare('DELETE FROM passkeys WHERE user_id=?').run(u.id);
-    db.prepare('DELETE FROM device_keys WHERE user_id=?').run(u.id);
-    db.prepare('DELETE FROM blocks WHERE user_id=? OR blocked_id=?').run(u.id, u.id);
-    db.prepare('DELETE FROM friends WHERE user_id=? OR friend_id=?').run(u.id, u.id);
-    db.prepare("UPDATE reports SET evidence=NULL, evidence_deleted_at=datetime('now') WHERE reporter_id=? OR target_id=?").run(u.id, u.id);
-  })();
-  req.app.get('rt').kick(u.id, 'Account deleted');
+  deleteAccount(req.app.get('rt'), u.id);
   res.json({ ok: true });
 });
 
@@ -158,7 +147,7 @@ const ownGroup = (me, id) => { const g = db.prepare('SELECT * FROM groups WHERE 
 
 router.get('/groups', (req, res) => {
   const counts = req.app.get('rt').groupCounts(), me = req.user.id;
-  const rows = db.prepare('SELECT * FROM groups').all().map((g) => groupShape(g, me, counts))
+  const rows = db.prepare('SELECT * FROM groups WHERE banned=0 OR owner_id=?').all(me).map((g) => groupShape(g, me, counts)) // a banned group is hidden (its owner still sees it)
     .sort((a, b) => (a.private - b.private) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
   res.json({ groups: [{ id: 0, slug: null, name: 'Public Group', avatar: '🌐', private: false, count: counts[0] || 0, mine: false, main: true }, ...rows],
     avatars: GROUP_AVATARS, themes: GROUP_THEMES, canCreate: db.prepare('SELECT COUNT(*) n FROM groups WHERE owner_id=?').get(me).n < MAX_GROUPS_PER_USER });
@@ -166,6 +155,7 @@ router.get('/groups', (req, res) => {
 router.get('/groups/link/:slug', (req, res) => {
   const g = db.prepare('SELECT * FROM groups WHERE slug=?').get(String(req.params.slug));
   if (!g) throw httpErr(404, 'This group link is not valid any more');
+  if (g.banned && stillBanned(g)) throw httpErr(403, `This group was banned by the ConnectNow team. It opens again in ${leftText(g.ban_until)}.`);
   res.json({ group: groupShape(g, req.user.id, req.app.get('rt').groupCounts()) });
 });
 router.post('/groups', (req, res) => {
@@ -182,17 +172,11 @@ router.put('/groups/:id', (req, res) => {
   req.app.get('rt').groupChanged(g.id, !!req.body.password || !f.isPrivate);
   res.json({ group: groupShape(db.prepare('SELECT * FROM groups WHERE id=?').get(g.id), req.user.id, req.app.get('rt').groupCounts()) });
 });
-function deleteGroup(rt, g) {
-  rt.closeGroup(g.id, 'This group was deleted');
-  db.prepare('DELETE FROM group_messages WHERE group_id=?').run(g.id);
-  db.prepare('DELETE FROM group_bans WHERE group_id=?').run(g.id);
-  db.prepare('DELETE FROM groups WHERE id=?').run(g.id);
-}
 // Owner: people banned from the group, and unban.
 router.get('/groups/:id/bans', (req, res) => {
   const g = ownGroup(req.user.id, parseInt(req.params.id));
-  const rows = db.prepare('SELECT b.user_id, b.created_at FROM group_bans b JOIN users u ON u.id=b.user_id WHERE b.group_id=? AND u.deleted=0 ORDER BY b.created_at DESC LIMIT 200').all(g.id);
-  res.json({ bans: rows.map((r) => ({ ...publicUser(db.prepare('SELECT * FROM users WHERE id=?').get(r.user_id)), bannedAt: r.created_at })) });
+  const rows = db.prepare('SELECT b.user_id, b.created_at, b.until FROM group_bans b JOIN users u ON u.id=b.user_id WHERE b.group_id=? AND u.deleted=0 ORDER BY b.created_at DESC LIMIT 200').all(g.id);
+  res.json({ bans: rows.map((r) => ({ ...publicUser(db.prepare('SELECT * FROM users WHERE id=?').get(r.user_id)), bannedAt: r.created_at, until: r.until })) });
 });
 router.delete('/groups/:id/bans/:uid', (req, res) => {
   const g = ownGroup(req.user.id, parseInt(req.params.id));

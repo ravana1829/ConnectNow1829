@@ -1,5 +1,6 @@
 const router = require('express').Router();
 const db = require('../db');
+const { UNTIL_SQL, BAN_HOURS } = require('../lib/bans');
 const { auth, adminOnly } = require('../middleware');
 const { httpErr, clean, getUser, addWallet, getSettings, setSetting, DEFAULTS } = require('../lib');
 const { listDevices } = require('../lib/devices');
@@ -17,15 +18,15 @@ router.get('/stats', (req, res) => {
 });
 router.get('/users', (req, res) => {
   const q = `%${clean(req.query.q, 40)}%`;
-  res.json(db.prepare(`SELECT id,display_name,tag,email,is_guest,age,gender,role,banned,ban_reason,diamonds_paid,diamonds_bonus,points,created_at FROM users
+  res.json(db.prepare(`SELECT id,display_name,tag,email,is_guest,age,gender,role,banned,ban_reason,ban_until,diamonds_paid,diamonds_bonus,points,created_at FROM users
     WHERE deleted=0 AND role!='superadmin' AND (display_name LIKE ? OR email LIKE ? OR CAST(id AS TEXT)=?) ORDER BY id DESC LIMIT 100`).all(q, q, clean(req.query.q, 40)));
 });
 function setBan(req, id, ban, reason) {
   const u = getUser(id);
   if (!u) throw httpErr(404, 'User not found');
   if (u.role === 'admin' || u.role === 'superadmin') throw httpErr(400, 'Cannot ban an administrator');
-  db.prepare('UPDATE users SET banned=?, ban_reason=? WHERE id=?').run(ban ? 1 : 0, ban ? reason : null, id);
-  if (ban) req.app.get('rt').kick(id, 'Your account was suspended');
+  db.prepare(`UPDATE users SET banned=?, ban_reason=?, ban_until=${ban ? UNTIL_SQL : 'NULL'} WHERE id=?`).run(ban ? 1 : 0, ban ? reason : null, id); // 12 hours, then it opens by itself
+  if (ban) req.app.get('rt').kick(id, `Your account was suspended for ${BAN_HOURS} hours`);
   log(req.user.id, ban ? 'ban' : 'unban', `user ${id}: ${reason || ''}`);
 }
 router.post('/users/:id/ban', (req, res) => {
@@ -47,7 +48,7 @@ router.post('/users/:id/wallet', (req, res) => {
   res.json({ ok: true });
 });
 router.get('/payments', (req, res) => res.json(db.prepare(`SELECT p.*, u.display_name FROM payments p JOIN users u ON u.id=p.user_id ORDER BY p.id DESC LIMIT 100`).all()));
-router.get('/reports', (req, res) => res.json(db.prepare(`SELECT r.*, a.display_name reporter_name, t.display_name target_name, t.banned target_banned FROM reports r
+router.get('/reports', (req, res) => res.json(db.prepare(`SELECT r.*, a.display_name reporter_name, t.display_name target_name, t.banned target_banned, t.ban_until target_ban_until FROM reports r
   JOIN users a ON a.id=r.reporter_id JOIN users t ON t.id=r.target_id ORDER BY (r.status='open') DESC, r.id DESC LIMIT 100`).all()));
 router.post('/reports/:id/resolve', (req, res) => {
   const r = db.prepare('SELECT * FROM reports WHERE id=?').get(parseInt(req.params.id));
@@ -78,7 +79,7 @@ router.post('/notify', (req, res) => {
   db.prepare('INSERT INTO notifications(title,body) VALUES(?,?)').run(title, body);
   req.app.get('rt').broadcast('notice', { title, body }); log(req.user.id, 'notify', title); res.json({ ok: true });
 });
-// Devices with the accounts used on them. IP addresses are deliberately left out for normal admins.
-router.get('/devices', (req, res) => res.json(listDevices({ q: req.query.q, includeIp: false })));
+// Devices with the accounts used on them. IP addresses only for the Super Admin, never for normal admins.
+router.get('/devices', (req, res) => res.json(listDevices({ q: req.query.q, includeIp: req.user.role === 'superadmin' })));
 router.get('/logs', (req, res) => res.json(db.prepare('SELECT l.*, u.display_name FROM admin_logs l JOIN users u ON u.id=l.admin_id ORDER BY l.id DESC LIMIT 50').all()));
 module.exports = router;

@@ -661,5 +661,15 @@ CNI18n.add('ru', {
  "Friend requests": "Заявки в друзья",
  "Public Group": "Общая группа",
  "(You)": "(Вы)",
- "and": "и"
+ "and": "и",
+ "Auto-translate chats": "Автоперевод чатов",
+ "Other people's messages are shown in your language": "Сообщения других людей показываются на вашем языке",
+ "Chat translation is not switched on yet.": "Перевод чатов пока не включён.",
+ "See original": "Показать оригинал",
+ "Show translation": "Показать перевод",
+ "Auto-translate is on": "Автоперевод включён",
+ "Auto-translate is off": "Автоперевод выключен",
+ "Auto-translate is not available right now": "Автоперевод сейчас недоступен",
+ "Daily translation limit reached. Try again tomorrow.": "Дневной лимит перевода исчерпан. Попробуйте завтра.",
+ "Could not translate right now": "Сейчас не удалось перевести"
 });

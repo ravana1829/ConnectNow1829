@@ -137,6 +137,11 @@ CREATE TABLE IF NOT EXISTS group_bans(group_id INTEGER NOT NULL, user_id INTEGER
 { const add = (table, col) => { if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} TEXT`); };
   add('users', 'ban_until'); add('groups', 'ban_until'); add('group_bans', 'until');
   add('users', 'ui_lang'); // ui_lang: app language en / ta / ru
+  add('users', 'auto_tr'); // auto_tr: '0' = the person turned chat auto-translate off (empty = on)
+  // Chat auto-translate cache (lib/translate.js): h = hash of the message text, lang = reader language.
+  db.exec(`CREATE TABLE IF NOT EXISTS translations(h TEXT NOT NULL, lang TEXT NOT NULL, out TEXT NOT NULL, same INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY(h, lang));
+    DELETE FROM translations WHERE created_at < datetime('now','-30 days');`);
   db.exec(`UPDATE users SET ban_until=datetime('now','+12 hours') WHERE banned=1 AND ban_until IS NULL;
     UPDATE groups SET ban_until=datetime('now','+12 hours') WHERE banned=1 AND ban_until IS NULL;
     UPDATE group_bans SET until=datetime('now','+12 hours') WHERE until IS NULL;`); }

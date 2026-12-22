@@ -1050,3 +1050,14 @@ body.sa{min-height:100vh;background:radial-gradient(ellipse at 80% 0%,rgba(20,18
 .pf-blocked summary{cursor:pointer;font-weight:700;padding:2px 0}.pf-blocked[open] summary{margin-bottom:8px}
 @media (min-width:900px){.pf-head{padding-bottom:22px}.pf-cover{height:130px}.profile-links{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media (max-width:520px){.pf-actions .btn{flex:1 1 100%;max-width:none;white-space:nowrap;padding:11px 12px}}
+/* chat auto-translate */
+.tr-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,255,255,.08);cursor:pointer}
+.tr-row>span{display:flex;flex-direction:column;gap:2px}.tr-row small{color:var(--muted,#94a3b8);font-size:.8rem}
+.tr-row .sw{appearance:none;-webkit-appearance:none;flex:none;width:46px;height:26px;border-radius:99px;background:#334155;position:relative;cursor:pointer;transition:background .2s}
+.tr-row .sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:transform .2s}
+.tr-row .sw:checked{background:linear-gradient(135deg,#2dd4bf,#60a5fa)}.tr-row .sw:checked::after{transform:translateX(20px)}
+.tr-row .sw:disabled{opacity:.45;cursor:not-allowed}
+.tx-busy{opacity:.6}
+.tx-sw{display:block;background:none;border:0;padding:2px 0 0;margin:0;font:inherit;font-size:.72rem;color:#7dd3fc;opacity:.85;cursor:pointer;text-align:left}
+.tx-sw:hover{opacity:1;text-decoration:underline}
+.vc-msg .tx-sw{display:inline;margin-left:6px;padding:0}

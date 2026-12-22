@@ -38,12 +38,13 @@ const COUNTRIES = { IN: 'India', LK: 'Sri Lanka', BD: 'Bangladesh', PK: 'Pakista
 const googleClientId = () => process.env.GOOGLE_CLIENT_ID || '420090215995-ieh79k73ugkue824dh5r6shpuj590ckv.apps.googleusercontent.com';
 const getUser = (id) => db.prepare('SELECT * FROM users WHERE id=?').get(id);
 const publicUser = (u) => ({ id: u.id, displayName: u.display_name, tag: u.tag, avatar: u.avatar, level: level(u.points),
-  language: u.language || null, country: u.country || null });
+  language: u.language || null, country: u.country || null, uiLang: u.ui_lang || 'en' });
 // Gmail extras (emoji, GIFs, photos, videos): Google sign-in, or a non-guest account whose email is a Gmail address.
 const hasGmail = (u) => !!(u && !u.is_guest && (u.google_sub || /@(gmail|googlemail)\.com$/i.test(u.email || '')));
 const selfUser = (u) => ({ ...publicUser(u), uid: u.uid, email: u.email, isGuest: !!u.is_guest, age: u.age, gender: u.gender, role: u.role,
   paid: u.diamonds_paid, bonus: u.diamonds_bonus, diamonds: u.diamonds_paid + u.diamonds_bonus, points: u.points, freeLeft: u.free_left,
-  streak: u.streak, refCode: u.ref_code, hasPassword: !!u.password_hash, gmail: hasGmail(u), uiLang: u.ui_lang || null });
+  streak: u.streak, refCode: u.ref_code, hasPassword: !!u.password_hash, gmail: hasGmail(u), uiLang: u.ui_lang || null,
+  autoTr: u.auto_tr !== '0', trAvail: require('./lib/translate').enabled() });
 
 const addWallet = db.transaction((userId, { paid = 0, bonus = 0 }, kind, reason, ref = null) => {
   db.prepare('UPDATE users SET diamonds_paid=diamonds_paid+?, diamonds_bonus=diamonds_bonus+? WHERE id=?').run(paid, bonus, userId);

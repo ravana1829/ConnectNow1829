@@ -265,11 +265,11 @@
       const msgs = $('#msgs'), mi = $('#mi'), send = $('#send'), chead = $('#chead');
       // WhatsApp-style bubble: text plus the time it was sent / received.
       // media: a photo / video / GIF (Gmail users), shown above the text.
-      const bubble = (text, mine, media) => addMsg(msgs, `${CN.media.html(media, { from: mine ? S.user.id : partner && partner.id, source: 'chat' })}${text ? `<span class="wa-txt">${esc(text)}</span>` : ''}<span class="wa-time">${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>`, mine ? 'me' : 'them');
+      const bubble = (text, mine, media) => addMsg(msgs, `${CN.media.html(media, { from: mine ? S.user.id : partner && partner.id, source: 'chat' })}${text ? (mine ? `<span class="wa-txt">${esc(text)}</span>` : CNTr.span(text, partner && partner.uiLang, 'wa-txt')) : ''}<span class="wa-time">${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>`, mine ? 'me' : 'them');
       const typing = (on) => { if (isVideo) return; mi.disabled = !on; send.disabled = !on; mi.placeholder = on ? 'Type a message...' : 'Press Start to chat'; if (on) mi.focus(); };
       // Video chat: live-stream style messages floating over the partner's video (last 6 only).
       const vmsgs = $('#vmsgs'), vchat = $('#vchat');
-      const vline = (who, text, mine, media) => { const d = document.createElement('div'); d.className = 'vc-msg' + (mine ? ' mine' : ''); d.innerHTML = `<b>${who}</b> ${esc(text || '')}${CN.media.html(media, { from: mine ? S.user.id : partner && partner.id, source: 'chat', small: true })}`; vmsgs.appendChild(d); while (vmsgs.children.length > 6) vmsgs.firstChild.remove(); };
+      const vline = (who, text, mine, media) => { const d = document.createElement('div'); d.className = 'vc-msg' + (mine ? ' mine' : ''); d.innerHTML = `<b>${who}</b> ${mine || !text ? esc(text || '') : CNTr.span(text, partner && partner.uiLang)}${CN.media.html(media, { from: mine ? S.user.id : partner && partner.id, source: 'chat', small: true })}`; vmsgs.appendChild(d); while (vmsgs.children.length > 6) vmsgs.firstChild.remove(); };
       const status = (html) => { if (isVideo) { $('#vst').hidden = !html; $('#vst').innerHTML = html || ''; } else if (html) addMsg(msgs, html, 'sys'); };
 
       const idle = (note) => {
@@ -410,7 +410,7 @@
 
     // ----- chat -----
     const box = $('#msgs');
-    const bubbleHtml = (m, isMe) => `${isMe ? '' : `<button class="wa-name" data-u="${m.user.id}">${esc(m.user.avatar)} ${esc(m.user.displayName)}</button>`}${CN.media.html(m.media, { from: m.user.id, source: 'group' })}${m.text ? `<span class="wa-txt">${esc(m.text)}</span>` : ''}<span class="wa-time">${clock(m.t)}</span>`;
+    const bubbleHtml = (m, isMe) => `${isMe ? '' : `<button class="wa-name" data-u="${m.user.id}">${esc(m.user.avatar)} ${esc(m.user.displayName)}</button>`}${CN.media.html(m.media, { from: m.user.id, source: 'group' })}${m.text ? (isMe ? `<span class="wa-txt">${esc(m.text)}</span>` : CNTr.span(m.text, m.user.uiLang, 'wa-txt')) : ''}<span class="wa-time">${clock(m.t)}</span>`;
     let lastId = r.latestId || 0; // newest message id seen, to fetch what was missed after a network drop
     const draw = (m) => { const isMe = m.user.id === me.id; if (m.id > lastId) lastId = m.id; addMsg(box, bubbleHtml(m, isMe), isMe ? 'me' : 'them'); };
     // Normal users: only the last 15 minutes before joining. Admins: everything, with "Load older messages".
@@ -735,7 +735,7 @@
   // Live chat lines over the video. Gifts get a green + gold highlight.
   function liveUi(box, countEl) {
     const line = (html, cls = '') => { const d = document.createElement('div'); d.className = 'vc-msg ' + cls; d.innerHTML = html; box.appendChild(d); while (box.children.length > 15) box.firstChild.remove(); };
-    const onC = (m) => line(`<b>${gname(m.user)}</b> ${esc(m.text || '')}${CN.media.html(m.media, { from: m.user.id, source: 'live', small: true })}`, m.user.id === S.user.id ? 'mine' : '');
+    const onC = (m) => line(`<b>${gname(m.user)}</b> ${m.user.id === S.user.id || !m.text ? esc(m.text || '') : CNTr.span(m.text, m.user.uiLang)}${CN.media.html(m.media, { from: m.user.id, source: 'live', small: true })}`, m.user.id === S.user.id ? 'mine' : '');
     const onG = (g) => line(`<b class="lv-gname">${gname(g.user)}</b> sent 🎁 ${esc(g.gift)} <span class="lv-gprice">${g.price}💎</span>`, 'lv-gift');
     const onN = ({ viewers }) => { countEl.textContent = '👁 ' + viewers; };
     sock().on('live:comment', onC); sock().on('live:gift', onG); sock().on('live:count', onN);

@@ -47,6 +47,16 @@ router.put('/me/lang', (req, res) => {
   if (!lang) throw httpErr(400, 'Unknown language');
   db.prepare('UPDATE users SET ui_lang=? WHERE id=?').run(lang, req.user.id); res.json({ ok: true });
 });
+// Chat auto-translate: on / off switch in Profile, and the translate call the chat screens make.
+router.put('/me/translate', (req, res) => {
+  db.prepare('UPDATE users SET auto_tr=? WHERE id=?').run(req.body.on ? null : '0', req.user.id); res.json({ ok: true });
+});
+const trLimit = rateLimit({ windowMs: 60e3, limit: 40, standardHeaders: true, legacyHeaders: false, message: { error: 'Slow down a little' } });
+router.post('/translate', trLimit, async (req, res) => {
+  const { translate } = require('../lib/translate');
+  try { res.json({ items: await translate(req.user.id, req.body.texts, req.body.to) }); }
+  catch (e) { if (!e.status) console.error('translate failed:', e.message); res.status(e.status || 502).json({ error: e.status ? e.message : 'Could not translate right now' }); }
+});
 router.delete('/me', (req, res) => {
   const u = req.user;
   // Guests and Gmail-only accounts have no password; they are already authenticated by their login token.

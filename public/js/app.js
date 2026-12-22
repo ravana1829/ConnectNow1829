@@ -578,7 +578,8 @@ const CN = (() => {
         <div class="id-box"><span>My ID</span><b>${esc(id)}</b><button type="button" class="btn sm sec fit" data-copy="${esc(id)}">📋 Copy</button></div>
         <p class="small muted">Many people can have the same name. Share your ID so friends find exactly you (Friends → Find people). Your email is never shown to others.</p>
         <div class="row"><button type="button" class="btn sec" id="pfcancel">Cancel</button><button class="btn">Save profile</button></div></form>
-      <section class="card pf-lang"><h3>🌐 Language</h3>${CNI18n.buttons()}</section>
+      <section class="card pf-lang"><h3>🌐 Language</h3>${CNI18n.buttons()}
+        <label class="tr-row"><span><b>💬 <span>Auto-translate chats</span></b><small>Other people's messages are shown in your language</small></span><input type="checkbox" id="autotr" class="sw" ${u.autoTr ? 'checked' : ''} ${u.trAvail ? '' : 'disabled'}></label>${u.trAvail ? '' : '<p class="small muted">Chat translation is not switched on yet.</p>'}</section>
       ${u.isGuest ? `<form class="card" id="up" novalidate><h3>Save my account</h3><p class="small muted">Add an email + password to keep this account and protect it across devices.</p><label for="e2">Email</label><input id="e2" name="email" type="email"><label for="p2">Password</label><input id="p2" name="password" type="password"><button class="btn block mt">Save</button></form>` : `<div class="card small muted pf-signed">Signed in as ${esc(u.email)}</div>`}
       <section class="card"><h3>Settings &amp; more</h3><div class="profile-links">
         ${link('friends', '🤝', 'Friends &amp; requests')}${link('wallet', '💎', 'Wallet &amp; rewards')}${link('ranking', '🏆', 'Community board')}${link('posts', '📝', 'Moments')}
@@ -592,6 +593,7 @@ const CN = (() => {
     $('#pfedit').onclick = () => openEdit(form.hidden); $('#pfcancel').onclick = () => openEdit(false);
     $('#pf').onsubmit = (e) => { e.preventDefault(); const f = e.target; busy(f.querySelector('button:not([type])'), async () => { await api('/me', { method: 'PUT', body: { avatar: f.elements.avatar.value, displayName: f.elements.displayName.value, age: f.elements.age.value, gender: f.elements.gender.value, language: f.elements.language.value, country: f.elements.country.value } }); toast('Profile saved', 'success'); go('me'); }); };
     const up = $('#up'); if (up) up.onsubmit = (e) => { e.preventDefault(); busy(up.querySelector('button'), async () => { const r = await api('/auth/upgrade', { method: 'POST', body: { email: up.elements.email.value, password: up.elements.password.value } }); localStorage.setItem('cn_token', r.token); toast('Account saved!', 'success'); go('me'); }); };
+    $('#autotr').onchange = async (e) => { const on = e.target.checked; try { await api('/me/translate', { method: 'PUT', body: { on } }); S.user.autoTr = on; toast(on ? 'Auto-translate is on' : 'Auto-translate is off', 'success'); } catch (er) { e.target.checked = !on; toast(er.message, 'error'); } };
     $$('[data-unb]', v).forEach((b) => b.onclick = () => busy(b, async () => { await api('/blocks/' + b.dataset.unb, { method: 'DELETE' }); go('me'); }));
     pkSupported().then((ok) => { const b = $('#pkon'); if (!b) return; const row = accounts().find((x) => x.id === u.id) || {}; b.hidden = !ok;
       if (row.pk) b.textContent = '🔐 Screen lock login is on · set it up again'; }); // set up again: e.g. it was saved on a phone, not this PC

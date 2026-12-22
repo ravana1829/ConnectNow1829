@@ -661,5 +661,15 @@ CNI18n.add('ta', {
  "Friend requests": "நண்பர் கோரிக்கைகள்",
  "Public Group": "பொதுக் குழு",
  "(You)": "(நீங்கள்)",
- "and": "மற்றும்"
+ "and": "மற்றும்",
+ "Auto-translate chats": "சாட் தானியங்கி மொழிபெயர்ப்பு",
+ "Other people's messages are shown in your language": "மற்றவர்களின் மெசேஜ்கள் உங்கள் மொழியில் காட்டப்படும்",
+ "Chat translation is not switched on yet.": "சாட் மொழிபெயர்ப்பு இன்னும் இயக்கப்படவில்லை.",
+ "See original": "அசலைப் பார்",
+ "Show translation": "மொழிபெயர்ப்பைக் காட்டு",
+ "Auto-translate is on": "தானியங்கி மொழிபெயர்ப்பு இயக்கப்பட்டது",
+ "Auto-translate is off": "தானியங்கி மொழிபெயர்ப்பு நிறுத்தப்பட்டது",
+ "Auto-translate is not available right now": "தானியங்கி மொழிபெயர்ப்பு இப்போது கிடைக்கவில்லை",
+ "Daily translation limit reached. Try again tomorrow.": "இன்றைய மொழிபெயர்ப்பு வரம்பு முடிந்தது. நாளை மீண்டும் முயலவும்.",
+ "Could not translate right now": "இப்போது மொழிபெயர்க்க முடியவில்லை"
 });

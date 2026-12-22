@@ -135,7 +135,8 @@ CREATE TABLE IF NOT EXISTS group_bans(group_id INTEGER NOT NULL, user_id INTEGER
 // Every ban lasts 12 hours, then opens again by itself (lib/bans.js): user accounts, whole groups, one person in a group.
 // ban_until / until = when it opens (UTC, SQLite format). Bans from before this rule get 12 hours from now.
 { const add = (table, col) => { if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} TEXT`); };
-  add('users', 'ban_until'); add('users', 'ui_lang'); // ui_lang: app language en / ta / ru add('groups', 'ban_until'); add('group_bans', 'until');
+  add('users', 'ban_until'); add('groups', 'ban_until'); add('group_bans', 'until');
+  add('users', 'ui_lang'); // ui_lang: app language en / ta / ru
   db.exec(`UPDATE users SET ban_until=datetime('now','+12 hours') WHERE banned=1 AND ban_until IS NULL;
     UPDATE groups SET ban_until=datetime('now','+12 hours') WHERE banned=1 AND ban_until IS NULL;
     UPDATE group_bans SET until=datetime('now','+12 hours') WHERE until IS NULL;`); }

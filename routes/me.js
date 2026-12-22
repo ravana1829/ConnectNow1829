@@ -41,6 +41,12 @@ router.put('/me', (req, res) => {
   db.prepare('UPDATE users SET display_name=?, age=?, gender=?, avatar=?, language=?, country=? WHERE id=?').run(f.displayName, f.age, f.gender, avatar, language, country, req.user.id);
   res.json({ user: selfUser(getUser(req.user.id)) });
 });
+// App language (English / Tamil / Russian): kept with the account so it follows the person to another device.
+router.put('/me/lang', (req, res) => {
+  const lang = ['en', 'ta', 'ru'].includes(req.body.lang) ? req.body.lang : null;
+  if (!lang) throw httpErr(400, 'Unknown language');
+  db.prepare('UPDATE users SET ui_lang=? WHERE id=?').run(lang, req.user.id); res.json({ ok: true });
+});
 router.delete('/me', (req, res) => {
   const u = req.user;
   // Guests and Gmail-only accounts have no password; they are already authenticated by their login token.

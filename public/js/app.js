@@ -33,7 +33,9 @@ const CN = (() => {
     location.hash = ''; location.reload();
   }
   async function refresh() {
-    const { user } = await api('/me'); S.user = user; paintTop(); rememberAccount(user); return user;
+    const { user } = await api('/me'); S.user = user; paintTop(); rememberAccount(user);
+    if (user.uiLang && user.uiLang !== CNI18n.lang) CNI18n.set(user.uiLang); // chosen on another device
+    return user;
   }
 
   // ---------- "Continue as": accounts used on this device ----------
@@ -115,21 +117,20 @@ const CN = (() => {
   }
   const emit = (ev, data) => new Promise((resolve) => { const t = setTimeout(() => resolve({ error: 'No response from server' }), 8000); S.socket.emit(ev, data, (r) => { clearTimeout(t); resolve(r || {}); }); });
 
-  // ---------- language (English / Tamil) ----------
-  const LANG_KEY = 'cn_lang';
-  let LANG = localStorage.getItem(LANG_KEY) || 'en';
-  const T = {
-    en: { home: 'Home', community: 'Community', wallet: 'Wallet', me: 'Me', random_chat: 'Random Chat', random_video: 'Random Video', community_chat: 'Community Chat', public_live: 'Public Live', daily: 'Daily Rewards', ranking: 'Ranking', discover: 'Discover', settings: 'Settings', help: 'Help & Support', language: 'Language' },
-    ta: { home: 'முகப்பு', community: 'சமூகம்', wallet: 'வாலட்', me: 'நான்', random_chat: 'சீரற்ற அரட்டை', random_video: 'சீரற்ற வீடியோ', community_chat: 'சமூக அரட்டை', public_live: 'நேரலை', daily: 'தினசரி பரிசு', ranking: 'தரவரிசை', discover: 'கண்டறி', settings: 'அமைப்புகள்', help: 'உதவி & ஆதரவு', language: 'மொழி' },
-  };
-  const t = (k) => (T[LANG] && T[LANG][k]) || T.en[k] || k;
+  // ---------- language (English / Tamil / Russian) ----------
+  // The app is written in English; js/i18n.js shows it in Tamil or Russian. The choice is kept in this browser and in the account
+  // (so it follows you to another device). t() names are English keys that i18n.js translates.
+  const T = { home: 'Home', community: 'Community', wallet: 'Wallet', me: 'Me', random_chat: 'Random Chat', random_video: 'Random Video', community_chat: 'Community Chat', public_live: 'Public Live', daily: 'Daily Rewards', ranking: 'Ranking', discover: 'Discover', settings: 'Settings', help: 'Help & Support', language: 'Language' };
+  const t = (k) => T[k] || k;
   function applyLang() {
-    // Mobile tabs are icon-only, so the translated name goes into the screen-reader label and tooltip.
-    const keys = { home: 'home' };
-    $$('#tabs button').forEach((b) => { const k = keys[b.dataset.go]; if (k) { b.setAttribute('aria-label', t(k)); b.title = t(k); } });
-    document.documentElement.lang = LANG === 'ta' ? 'ta' : 'en';
+    $$('#tabs button').forEach((b) => { const k = b.dataset.go; if (T[k]) { b.setAttribute('aria-label', t(k)); b.title = t(k); } });
   }
-  function setLang(code) { LANG = code; localStorage.setItem(LANG_KEY, code); applyLang(); }
+  async function setLang(code) {
+    if (S.user) await api('/me/lang', { method: 'PUT', body: { lang: code } }).catch(() => {});
+    CNI18n.set(code);
+  }
+  // Any language button (Profile, Settings, login page): data-setlang="en|ta|ru"
+  document.addEventListener('click', (e) => { const b = e.target.closest('[data-setlang]'); if (b && b.dataset.setlang !== CNI18n.lang) setLang(b.dataset.setlang); });
 
   // ---------- router ----------
   const screens = {};
@@ -257,7 +258,7 @@ const CN = (() => {
     box.innerHTML = `<div class="auth-bg" aria-hidden="true"><i class="orb o1"></i><i class="orb o2"></i><i class="orb o3"></i>${floaters.map((f, i) => `<span class="float f${i}">${f}</span>`).join('')}</div>
       <div class="auth-card"><a class="auth-back" href="/">← Back</a>
         <img class="auth-logo" src="/img/logo.svg" alt="" width="120" height="120"><h1 class="auth-title">Connect<span>Now</span></h1><p class="auth-tag">Meet new people. Instantly.</p>
-        ${notice ? `<p class="err center" role="alert">${esc(notice)}</p>` : ''}<div id="auth-body"></div></div>`;
+        ${notice ? `<p class="err center" role="alert">${esc(notice)}</p>` : ''}<div id="auth-body"></div>${CNI18n.buttons('auth-lang')}</div>`;
     const host = $('#auth-body');
     const enter = () => { box.hidden = true; box.innerHTML = ''; start(); };
     const finish = async (r, email, extra, quick) => {
@@ -494,7 +495,7 @@ const CN = (() => {
   screens.posts = async (v) => {
     const list = await api('/posts');
     v.innerHTML = `<h2>Community</h2><div class="card"><textarea id="pt" maxlength="300" rows="2" placeholder="Share something kind with everyone..."></textarea><button class="btn block mt" id="pb">Post</button></div><div id="pl"></div>`;
-    const draw = (rows) => { $('#pl').innerHTML = rows.length ? rows.map((p) => `<div class="card"><div class="row"><span class="av fit">${esc(p.user.avatar)}</span><div><b>${esc(p.user.displayName)}</b> <span class="muted small">#${esc(p.user.tag)} · ${fmt(p.created_at)}</span></div></div><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(p.text)}</p>
+    const draw = (rows) => { $('#pl').innerHTML = rows.length ? rows.map((p) => `<div class="card"><div class="row"><span class="av fit">${esc(p.user.avatar)}</span><div><b>${esc(p.user.displayName)}</b> <span class="muted small">#${esc(p.user.tag)} · ${fmt(p.created_at)}</span></div></div><p class="notr" style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(p.text)}</p>
       ${p.user.id === S.user.id ? `<button class="btn sm sec" data-del="${p.id}">Delete</button>` : `<button class="btn sm sec" data-rep="${p.user.id}">⚑ Report</button> <button class="btn sm sec" data-blk="${p.user.id}">🚫 Block</button>`}</div>`).join('') : '<p class="muted center">No posts yet. Be the first!</p>'; };
     draw(list);
     $('#pb').onclick = (e) => busy(e.target, async () => { const t = $('#pt').value; await api('/posts', { method: 'POST', body: { text: t } }); $('#pt').value = ''; draw(await api('/posts')); });
@@ -550,28 +551,46 @@ const CN = (() => {
 
   let installEvt = null;
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; });
+  // Profile: a header card (avatar, ID, account type, level progress, numbers), the language buttons, then everything else.
+  // The edit form opens from "Edit profile" instead of filling the page.
   screens.me = async (v) => {
-    const u = await refresh(); const blocks = await api('/blocks');
-    v.innerHTML = `<h2>Me</h2><form class="card" id="pf" novalidate><label for="av">Avatar</label><select id="av" name="avatar">${['😀', '😎', '🦊', '🐼', '🦁', '🐯', '🌟', '🔥', '🐱', '🦄'].map((a) => `<option ${a === u.avatar ? 'selected' : ''}>${a}</option>`).join('')}</select>
-      <label for="dn">Display name</label><input id="dn" name="displayName" value="${esc(u.displayName)}" maxlength="20"><div class="row"><div><label for="ag">Age (18+)</label><input id="ag" name="age" type="number" value="${u.age || ''}"></div>
-      <div><label for="gn">Gender</label><select id="gn" name="gender">${['hidden', 'male', 'female', 'other'].map((g) => `<option ${g === u.gender ? 'selected' : ''} value="${g}">${g === 'hidden' ? 'Prefer not to say' : g}</option>`).join('')}</select></div></div>
-      <div class="row"><div><label for="lg">Language</label><select id="lg" name="language"><option value="">Choose…</option>${(S.cfg.languages || []).map((l) => `<option ${l === u.language ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
-      <div><label for="ct">Country</label><select id="ct" name="country"><option value="">Choose…</option>${Object.entries(S.cfg.countries || {}).map(([k, n]) => `<option value="${k}" ${k === u.country ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div></div>
-      <p class="small muted">Language and country are shown on your live card.</p>
-      <div class="id-box"><span>My ID</span><b>${esc(u.displayName)}#${esc(u.tag)}</b><button type="button" class="btn sm sec fit" data-copy="${esc(u.displayName)}#${esc(u.tag)}">📋 Copy</button></div>
-      <p class="small muted">Many people can have the same name. Share your ID so friends find exactly you (Friends → Find people). Your email is never shown to others.</p><button class="btn block">Save profile</button></form>
-      ${u.isGuest ? `<form class="card" id="up" novalidate><h3>Save my account</h3><p class="small muted">Add an email + password to keep this account and protect it across devices.</p><label for="e2">Email</label><input id="e2" name="email" type="email"><label for="p2">Password</label><input id="p2" name="password" type="password"><button class="btn block mt">Save</button></form>` : `<div class="card small muted">Signed in as ${esc(u.email)}</div>`}
-      <div class="card"><h3>Blocked people</h3>${blocks.length ? blocks.map((b) => `<div class="item row"><span class="av fit">${esc(b.avatar)}</span><span>${esc(b.displayName)} #${esc(b.tag)}</span><button class="btn sm sec fit" data-unb="${b.id}">Unblock</button></div>`).join('') : '<p class="muted small">You have not blocked anyone.</p>'}</div>
-      <div class="card"><h3>More</h3><div class="profile-links">
-        <button data-go="friends"><span>🤝</span>Friends &amp; requests</button><button data-go="discover"><span>🧭</span>Discover</button><button data-go="text"><span>💬</span>Random chat</button>
-        <button data-go="posts"><span>📝</span>Moments</button><button data-go="wallet"><span>💎</span>Wallet &amp; rewards</button>
-        <button data-go="ranking"><span>🏆</span>Community board</button><button data-go="settings"><span>⚙️</span>Settings</button>
-        <button data-go="help"><span>❓</span>Help &amp; support</button></div></div>
-      <div class="card"><button class="btn sec block" id="inst">📲 Install app on this phone</button><p class="small muted" id="insthelp"></p>
-      <p class="small"><a href="/guidelines.html" target="_blank">Community Guidelines</a> · <a href="/privacy.html" target="_blank">Privacy</a> · <a href="/terms.html" target="_blank">Terms</a> · <a href="/about.html" target="_blank">About / Contact</a></p>
-      <button class="btn sec block" id="pkon" hidden>🔐 Fingerprint / PIN login on this device</button>
-      <button class="btn sec block mt" id="lo">Logout</button><button class="btn danger block mt" id="del">Delete my account</button></div>`;
-    $('#pf').onsubmit = (e) => { e.preventDefault(); const f = e.target; busy(f.querySelector('button'), async () => { await api('/me', { method: 'PUT', body: { avatar: f.elements.avatar.value, displayName: f.elements.displayName.value, age: f.elements.age.value, gender: f.elements.gender.value, language: f.elements.language.value, country: f.elements.country.value } }); await refresh(); toast('Profile saved', 'success'); }); };
+    const [u, blocks, fr] = await Promise.all([refresh(), api('/blocks'), api('/friends').catch(() => ({}))]);
+    const L = u.level, from = 10 * (L - 1) ** 2, to = 10 * L ** 2, pct = Math.max(2, Math.min(100, Math.round(((u.points - from) / (to - from)) * 100)));
+    const id = `${u.displayName}#${u.tag}`, friends = (fr.friends || []).length;
+    const kind = u.gmail ? '<span class="pf-badge ok">✓ <span>Verified Gmail</span></span>' : u.isGuest ? '<span class="pf-badge warn"><span>Guest account</span></span>' : '<span class="pf-badge"><span>Email account</span></span>';
+    const link = (go, ic, label) => `<button data-go="${go}"><span>${ic}</span>${label}</button>`;
+    v.innerHTML = `<div class="pf">
+      <section class="card pf-head"><div class="pf-cover" aria-hidden="true"></div>
+        <div class="pf-av">${esc(u.avatar)}</div>
+        <h2 class="pf-name">${esc(u.displayName)} <small>#${esc(u.tag)}</small></h2>
+        <div class="pf-badges">${kind}<span class="pf-badge lv">★ <span>Level ${L}</span></span></div>
+        <div class="pf-lv"><div class="pf-bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div><span class="small muted">${to - u.points} points to level ${L + 1}</span></div>
+        <div class="pf-stats"><button data-go="wallet"><b>💎 ${u.diamonds}</b><span>Diamonds</span></button><button data-go="ranking"><b>⭐ ${u.points}</b><span>Points</span></button><button data-go="friends"><b>🤝 ${friends}</b><span>Friends</span></button></div>
+        <div class="pf-actions"><button type="button" class="btn" id="pfedit" aria-expanded="false" aria-controls="pf">✏️ <span>Edit profile</span></button><button type="button" class="btn sec" data-copy="${esc(id)}">📋 <span>Copy ID</span></button></div>
+      </section>
+      <form class="card pf-form" id="pf" novalidate hidden><h3>Edit profile</h3>
+        <label>Avatar</label><div class="pf-avs" role="radiogroup" aria-label="Avatar">${['😀', '😎', '🦊', '🐼', '🦁', '🐯', '🌟', '🔥', '🐱', '🦄'].map((a) => `<label class="pf-avo"><input type="radio" name="avatar" value="${a}" ${a === u.avatar ? 'checked' : ''}><span>${a}</span></label>`).join('')}</div>
+        <label for="dn">Display name</label><input id="dn" name="displayName" value="${esc(u.displayName)}" maxlength="20"><div class="row"><div><label for="ag">Age (18+)</label><input id="ag" name="age" type="number" value="${u.age || ''}"></div>
+        <div><label for="gn">Gender</label><select id="gn" name="gender">${[['hidden', 'Prefer not to say'], ['male', 'Male'], ['female', 'Female'], ['other', 'Other']].map(([g, n]) => `<option ${g === u.gender ? 'selected' : ''} value="${g}">${n}</option>`).join('')}</select></div></div>
+        <div class="row"><div><label for="lg">Language</label><select id="lg" name="language"><option value="">Choose…</option>${(S.cfg.languages || []).map((l) => `<option ${l === u.language ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
+        <div><label for="ct">Country</label><select id="ct" name="country"><option value="">Choose…</option>${Object.entries(S.cfg.countries || {}).map(([k, n]) => `<option value="${k}" ${k === u.country ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div></div>
+        <p class="small muted">Language and country are shown on your live card.</p>
+        <div class="id-box"><span>My ID</span><b>${esc(id)}</b><button type="button" class="btn sm sec fit" data-copy="${esc(id)}">📋 Copy</button></div>
+        <p class="small muted">Many people can have the same name. Share your ID so friends find exactly you (Friends → Find people). Your email is never shown to others.</p>
+        <div class="row"><button type="button" class="btn sec" id="pfcancel">Cancel</button><button class="btn">Save profile</button></div></form>
+      <section class="card pf-lang"><h3>🌐 Language</h3>${CNI18n.buttons()}</section>
+      ${u.isGuest ? `<form class="card" id="up" novalidate><h3>Save my account</h3><p class="small muted">Add an email + password to keep this account and protect it across devices.</p><label for="e2">Email</label><input id="e2" name="email" type="email"><label for="p2">Password</label><input id="p2" name="password" type="password"><button class="btn block mt">Save</button></form>` : `<div class="card small muted pf-signed">Signed in as ${esc(u.email)}</div>`}
+      <section class="card"><h3>Settings &amp; more</h3><div class="profile-links">
+        ${link('friends', '🤝', 'Friends &amp; requests')}${link('wallet', '💎', 'Wallet &amp; rewards')}${link('ranking', '🏆', 'Community board')}${link('posts', '📝', 'Moments')}
+        ${link('discover', '🧭', 'Discover')}${link('text', '💬', 'Random chat')}${link('settings', '⚙️', 'Settings')}${link('help', '❓', 'Help &amp; support')}</div></section>
+      <details class="card pf-blocked"><summary><span>Blocked people</span> (${blocks.length})</summary>${blocks.length ? blocks.map((b) => `<div class="item row"><span class="av fit">${esc(b.avatar)}</span><span>${esc(b.displayName)} #${esc(b.tag)}</span><button class="btn sm sec fit" data-unb="${b.id}">Unblock</button></div>`).join('') : '<p class="muted small">You have not blocked anyone.</p>'}</details>
+      <section class="card"><button class="btn sec block" id="inst">📲 Install app on this phone</button><p class="small muted" id="insthelp"></p>
+      <button class="btn sec block mt" id="pkon" hidden>🔐 Fingerprint / PIN login on this device</button>
+      <p class="small center mt"><a href="/guidelines.html" target="_blank">Community Guidelines</a> · <a href="/privacy.html" target="_blank">Privacy</a> · <a href="/terms.html" target="_blank">Terms</a> · <a href="/about.html" target="_blank">About / Contact</a></p>
+      <button class="btn sec block mt" id="lo">Logout</button><button class="btn danger block mt" id="del">Delete my account</button></section></div>`;
+    const form = $('#pf'), openEdit = (on) => { form.hidden = !on; $('#pfedit').setAttribute('aria-expanded', on); if (on) form.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+    $('#pfedit').onclick = () => openEdit(form.hidden); $('#pfcancel').onclick = () => openEdit(false);
+    $('#pf').onsubmit = (e) => { e.preventDefault(); const f = e.target; busy(f.querySelector('button:not([type])'), async () => { await api('/me', { method: 'PUT', body: { avatar: f.elements.avatar.value, displayName: f.elements.displayName.value, age: f.elements.age.value, gender: f.elements.gender.value, language: f.elements.language.value, country: f.elements.country.value } }); toast('Profile saved', 'success'); go('me'); }); };
     const up = $('#up'); if (up) up.onsubmit = (e) => { e.preventDefault(); busy(up.querySelector('button'), async () => { const r = await api('/auth/upgrade', { method: 'POST', body: { email: up.elements.email.value, password: up.elements.password.value } }); localStorage.setItem('cn_token', r.token); toast('Account saved!', 'success'); go('me'); }); };
     $$('[data-unb]', v).forEach((b) => b.onclick = () => busy(b, async () => { await api('/blocks/' + b.dataset.unb, { method: 'DELETE' }); go('me'); }));
     pkSupported().then((ok) => { const b = $('#pkon'); if (!b) return; const row = accounts().find((x) => x.id === u.id) || {}; b.hidden = !ok;
@@ -599,12 +618,10 @@ const CN = (() => {
   };
 
   screens.settings = async (v) => {
-    const btn = (code, label) => `<button class="btn ${LANG === code ? '' : 'sec'}" data-lang="${code}" aria-pressed="${LANG === code}">${label}</button>`;
-    v.innerHTML = `<h2>${t('settings')}</h2>
-      <div class="card"><h3>${t('language')}</h3><p class="small muted">Choose your language · மொழியைத் தேர்ந்தெடுக்கவும்</p><div class="row">${btn('en', 'English')}${btn('ta', 'தமிழ்')}</div></div>
+        v.innerHTML = `<h2>${t('settings')}</h2>
+      <div class="card"><h3>${t('language')}</h3><p class="small muted">Choose your language</p>${CNI18n.buttons()}</div>
       <div class="card"><h3>Account</h3><button class="btn sec block" data-go="me">Edit profile</button></div>
       <div class="card"><h3>Privacy &amp; safety</h3><p class="small"><a href="/guidelines.html" target="_blank">Community Guidelines</a> · <a href="/privacy.html" target="_blank">Privacy</a> · <a href="/terms.html" target="_blank">Terms</a></p></div>`;
-    $$('[data-lang]', v).forEach((b) => b.onclick = () => { setLang(b.dataset.lang); go('settings'); });
   };
 
   screens.help = async (v) => {

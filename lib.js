@@ -43,7 +43,7 @@ const publicUser = (u) => ({ id: u.id, displayName: u.display_name, tag: u.tag, 
 const hasGmail = (u) => !!(u && !u.is_guest && (u.google_sub || /@(gmail|googlemail)\.com$/i.test(u.email || '')));
 const selfUser = (u) => ({ ...publicUser(u), uid: u.uid, email: u.email, isGuest: !!u.is_guest, age: u.age, gender: u.gender, role: u.role,
   paid: u.diamonds_paid, bonus: u.diamonds_bonus, diamonds: u.diamonds_paid + u.diamonds_bonus, points: u.points, freeLeft: u.free_left,
-  streak: u.streak, refCode: u.ref_code, hasPassword: !!u.password_hash, gmail: hasGmail(u) });
+  streak: u.streak, refCode: u.ref_code, hasPassword: !!u.password_hash, gmail: hasGmail(u), uiLang: u.ui_lang || null });
 
 const addWallet = db.transaction((userId, { paid = 0, bonus = 0 }, kind, reason, ref = null) => {
   db.prepare('UPDATE users SET diamonds_paid=diamonds_paid+?, diamonds_bonus=diamonds_bonus+? WHERE id=?').run(paid, bonus, userId);
